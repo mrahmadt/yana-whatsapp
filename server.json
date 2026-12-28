@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mrahmadt/yana-whatsapp",
+  "description": "Link WhatsApp accounts, search collected messages and confirm outgoing messages.",
+  "version": "0.1.0-dev",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/mrahmadt/yana-whatsapp@sha256:54803b458db9a053ad7a229dfb5ee9a55a99c3e99de06f1da937fb3746fd6fdb",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:8080/mcp"
+      }
+    }
+  ]
+}

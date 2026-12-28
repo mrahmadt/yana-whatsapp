@@ -60,6 +60,7 @@ func Open(ctx context.Context, dir, expected string) (*Device, error) {
 		devices = append(devices, db.NewDevice())
 	}
 	d := &Device{db: db, client: wa.NewClient(devices[0], nil), expected: expected}
+	configureMedia(d.client)
 	d.lifetime, d.stop = context.WithCancel(context.Background())
 	d.client.PrePairCallback = func(jid types.JID, _, _ string) bool {
 		d.mu.Lock()
