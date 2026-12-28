@@ -299,7 +299,7 @@ func (s *Store) list(now time.Time, limit, offset int, filter string, args ...an
 		return nil, err
 	}
 	defer rows.Close()
-	var result []Message
+	result := []Message{}
 	for rows.Next() {
 		var m Message
 		var sent, edited, expires int64

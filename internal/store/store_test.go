@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -33,6 +34,18 @@ func open(t *testing.T, path string, at time.Time) *Store {
 
 func message(id string, seconds int) Message {
 	return Message{Chat: "group", ID: id, Sender: "bob", Text: "coffee موعد", Sent: connected.Add(time.Duration(seconds) * time.Second)}
+}
+
+func TestEmptyPageIsAList(t *testing.T) {
+	s := open(t, ":memory:", connected)
+	rows, err := s.Page("", "", "", 0, 20, connected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(rows)
+	if err != nil || string(raw) != "[]" {
+		t.Fatalf("empty message page: %s, %v", raw, err)
+	}
 }
 
 func put(t *testing.T, s *Store, m Message, now time.Time) {
