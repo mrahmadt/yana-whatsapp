@@ -48,6 +48,43 @@ func TestEmptyPageIsAList(t *testing.T) {
 	}
 }
 
+func TestReplayInCollectionOrder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "account.db")
+	s := open(t, path, connected)
+	start := connected.Add(10 * time.Second)
+	now := start.Add(time.Minute)
+	put(t, s, message("before", 1), start)
+	first, err := s.After(0, start, start, "", 2)
+	if err != nil || len(first.Items) != 0 || first.End == 0 {
+		t.Fatal(first, err)
+	}
+	own := message("mine", 12)
+	own.Own = true
+	expired := message("expired", 11)
+	expired.Expires = start.Add(4 * time.Second)
+	for _, m := range []Message{message("past", 3), own, expired, message("first", 20), message("first", 20), message("other", 21)} {
+		if m.ID == "other" {
+			m.Chat = "other"
+		}
+		put(t, s, m, start.Add(2*time.Second))
+	}
+	s.db.Close()
+	s = open(t, path, now)
+	put(t, s, message("offline", 13), now)
+	p, err := s.After(first.End, start, now, "group", 1)
+	if err != nil || len(p.Items) != 1 || !p.More || p.Items[0].ID != "first" {
+		t.Fatal(p, err)
+	}
+	q, err := s.After(p.End, start, now, "group", 1)
+	if err != nil || len(q.Items) != 1 || q.More || q.Items[0].ID != "offline" {
+		t.Fatal(q, err)
+	}
+	last, err := s.After(q.End, start, now, "group", 1)
+	if err != nil || len(last.Items) != 0 || last.End != q.End {
+		t.Fatal(last, err)
+	}
+}
+
 func put(t *testing.T, s *Store, m Message, now time.Time) {
 	t.Helper()
 	if err := s.Put(m, now); err != nil {

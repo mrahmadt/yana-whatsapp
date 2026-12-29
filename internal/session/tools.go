@@ -48,6 +48,23 @@ func (a *Account) Messages(chat, query, around string, offset, limit int) ([]sto
 	return s.Page(chat, query, around, offset, limit, time.Now())
 }
 
+func (a *Account) EventHead() (time.Time, int64, error) {
+	s, err := a.access(false)
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	head, err := s.Head()
+	return s.Since(), head, err
+}
+
+func (a *Account) After(seq int64, start time.Time, chat string, limit int) (store.Batch, error) {
+	s, err := a.access(false)
+	if err != nil {
+		return store.Batch{}, err
+	}
+	return s.After(seq, start, time.Now(), chat, limit)
+}
+
 func (a *Account) Directory(ctx context.Context, groups bool, offset, limit int) (map[string]string, error) {
 	if _, err := a.access(true); err != nil {
 		return nil, err

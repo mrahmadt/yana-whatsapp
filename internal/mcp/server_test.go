@@ -17,6 +17,7 @@ import (
 )
 
 type fixture struct {
+	head            atomic.Int32
 	revoked         atomic.Bool
 	revokeAfterPOST atomic.Bool
 	previewCount    atomic.Int32
@@ -92,6 +93,10 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func start(t *testing.T, opts *sdk.ClientOptions) (*fixture, *sdk.ClientSession, string) {
+	return startVersion(t, opts, "2025-11-25")
+}
+
+func startVersion(t *testing.T, opts *sdk.ClientOptions, version string) (*fixture, *sdk.ClientSession, string) {
 	t.Helper()
 	f := &fixture{writes: make(chan [3]string, 16)}
 	s := httptest.NewServer(New(func(r *http.Request) (string, bool) {
@@ -109,12 +114,60 @@ func start(t *testing.T, opts *sdk.ClientOptions) (*fixture, *sdk.ClientSession,
 	}))
 	t.Cleanup(s.Close)
 	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, opts)
-	cs, err := client.Connect(t.Context(), &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Transport: bearer("A")}}, nil)
+	cs, err := client.Connect(t.Context(), &sdk.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Transport: bearer("A")}}, &sdk.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
 	return f, cs, s.URL
+}
+
+func TestModernConfirmation(t *testing.T) {
+	opts := &sdk.ClientOptions{MultiRoundTrip: &sdk.MultiRoundTripOptions{Disabled: true}}
+	f, cs, url := startVersion(t, opts, "2026-07-28")
+	if cs.ID() != "" {
+		t.Fatal("expected stateless modern MCP")
+	}
+	send := func(client *sdk.ClientSession, text, state string) *sdk.CallToolResult {
+		t.Helper()
+		p := &sdk.CallToolParams{Name: "send_text", Arguments: map[string]any{"chat": "chat1", "text": text}, RequestState: state}
+		if state != "" {
+			p.InputResponses = sdk.InputResponseMap{"approval": &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
+		}
+		result, err := client.CallTool(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	ask := func() string {
+		r := send(cs, "hello", "")
+		form, ok := r.InputRequests["approval"].(*sdk.ElicitParams)
+		if !ok || !r.NeedsInput() || r.RequestState == "" || !strings.Contains(form.Message, "hello") || !strings.Contains(form.Message, "chat1") {
+			t.Fatal("missing exact approval")
+		}
+		return r.RequestState
+	}
+	b, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, opts).Connect(t.Context(), &sdk.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: bearer("B")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if !send(b, "hello", ask()).IsError || !send(cs, "different", ask()).IsError || !send(cs, "hello", "unknown").IsError || len(f.writes) != 0 {
+		t.Fatal("invalid approval used")
+	}
+	declined := ask()
+	res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{
+		Name: "send_text", Arguments: map[string]any{"chat": "chat1", "text": "hello"}, RequestState: declined,
+		InputResponses: sdk.InputResponseMap{"approval": &sdk.ElicitResult{Action: "decline"}},
+	})
+	if err != nil || !res.IsError || !send(cs, "hello", declined).IsError || len(f.writes) != 0 {
+		t.Fatal("declined approval reused")
+	}
+	state := ask()
+	if send(cs, "hello", state).IsError || !send(cs, "hello", state).IsError || len(f.writes) != 1 {
+		t.Fatal("one-use approval failed")
+	}
 }
 
 func call(t *testing.T, cs *sdk.ClientSession, name string, args map[string]any, wantErr bool) string {

@@ -288,22 +288,77 @@ func (s *Store) Incoming(start, now time.Time, limit int) ([]Message, error) {
 }
 
 func (s *Store) list(now time.Time, limit, offset int, filter string, args ...any) ([]Message, error) {
+	items, err := s.deliveries(now, limit, offset, filter, args...)
+	result := make([]Message, len(items))
+	for i, item := range items {
+		result[i] = item.Message
+	}
+	return result, err
+}
+
+type Delivery struct {
+	Message
+	Seq int64
+}
+type Batch struct {
+	Items []Delivery
+	End   int64
+	More  bool
+}
+
+// Use the allocation counter even after the most recent message has expired.
+func (s *Store) Head() (int64, error) {
+	var seq int64
+	err := s.db.QueryRow(`SELECT coalesce((SELECT seq FROM sqlite_sequence WHERE name='messages'),0)`).Scan(&seq)
+	return seq, err
+}
+
+// A concurrent insert above the captured boundary belongs to the next batch.
+func (s *Store) After(seq int64, start, now time.Time, chat string, limit int) (Batch, error) {
+	var batch Batch
+	if start.IsZero() || limit < 1 || limit > 100 || seq < 0 {
+		return batch, errors.New("invalid event position")
+	}
+	var err error
+	if batch.End, err = s.Head(); err != nil {
+		return batch, err
+	}
+	if seq > batch.End {
+		return batch, errors.New("event position beyond history")
+	}
+	if seq == batch.End {
+		return batch, nil
+	}
+	items, err := s.deliveries(now, limit+1, 0, `AND seq>? AND seq<=? AND sent>=? AND own=0 AND (?='' OR chat=?) ORDER BY seq`, seq, batch.End, timestamp(start), chat, chat)
+	if err != nil {
+		return Batch{}, err
+	}
+	if len(items) > limit {
+		items = items[:limit]
+		batch.More = true
+		batch.End = items[limit-1].Seq
+	}
+	batch.Items = items
+	return batch, nil
+}
+
+func (s *Store) deliveries(now time.Time, limit, offset int, filter string, args ...any) ([]Delivery, error) {
 	if limit <= 0 || now.IsZero() {
 		return nil, errors.New("invalid result limit or observation time")
 	}
 	params := append([]any{timestamp(now)}, args...)
-	rows, err := s.db.Query(`SELECT chat,id,sender,sent,edited,expires,own,body,
+	rows, err := s.db.Query(`SELECT seq,chat,id,sender,sent,edited,expires,own,body,
  COALESCE((SELECT kind FROM attachments WHERE seq=messages.seq),'')
  FROM messages WHERE (expires=0 OR expires>?) `+filter+` LIMIT ? OFFSET ?`, append(params, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := []Message{}
+	result := []Delivery{}
 	for rows.Next() {
-		var m Message
+		var m Delivery
 		var sent, edited, expires int64
-		if err = rows.Scan(&m.Chat, &m.ID, &m.Sender, &sent, &edited, &expires, &m.Own, &m.Text, &m.Attachment); err != nil {
+		if err = rows.Scan(&m.Seq, &m.Chat, &m.ID, &m.Sender, &sent, &edited, &expires, &m.Own, &m.Text, &m.Attachment); err != nil {
 			return nil, err
 		}
 		m.Sent = time.Unix(0, sent).UTC()
