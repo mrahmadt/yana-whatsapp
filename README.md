@@ -3,6 +3,10 @@
 This standalone connector links WhatsApp accounts through a private MCP listener.
 It is an independent project and is not affiliated with WhatsApp or Meta.
 
+The host enforces permissions for sending messages, replying and sending read
+receipts. The connector does not prompt again. Keep its listener private:
+a client with a valid account bearer can invoke these tools directly.
+
 ## License
 
 Copyright 2026 Yana WhatsApp connector contributors.

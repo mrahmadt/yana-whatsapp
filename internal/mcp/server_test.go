@@ -20,7 +20,6 @@ type fixture struct {
 	head            atomic.Int32
 	revoked         atomic.Bool
 	revokeAfterPOST atomic.Bool
-	previewCount    atomic.Int32
 	writes          chan [3]string
 }
 
@@ -55,7 +54,6 @@ func (*fixture) Directory(_ context.Context, groups bool, offset, limit int) (ma
 const originalQuote = "original\n\"text\""
 
 func (f *fixture) Preview(_ context.Context, chat, id string, mark bool) (string, string, error) {
-	n := f.previewCount.Add(1)
 	if chat != "chat1" || (mark && id != "m2") || (!mark && id == "m2") {
 		return "", "", errors.New("private recipient error")
 	}
@@ -63,16 +61,13 @@ func (f *fixture) Preview(_ context.Context, chat, id string, mark bool) (string
 	if mark || id == "" {
 		return name, "", nil
 	}
-	if id == "edited" && n > 1 {
-		return name, "changed", nil
-	}
 	return name, originalQuote, nil
 }
 
 func (f *fixture) Send(_ context.Context, chat, text, reply, quote string) (string, error) {
 	f.writes <- [3]string{chat, text, reply}
 	if reply != "" && quote != originalQuote {
-		return "", errors.New("missing approved quote")
+		return "", errors.New("missing reply quote")
 	}
 	if text == "ambiguous" {
 		return "", errors.New("private failure")
@@ -122,51 +117,39 @@ func startVersion(t *testing.T, opts *sdk.ClientOptions, version string) (*fixtu
 	return f, cs, s.URL
 }
 
-func TestModernConfirmation(t *testing.T) {
+func TestHostApprovedWritesDoNotAskAgain(t *testing.T) {
+	for _, version := range []string{"2025-11-25", "2026-07-28"} {
+		t.Run(version, func(t *testing.T) {
+			var prompts atomic.Int32
+			f, cs, _ := startVersion(t, &sdk.ClientOptions{
+				MultiRoundTrip: &sdk.MultiRoundTripOptions{Disabled: true},
+				ElicitationHandler: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+					prompts.Add(1)
+					return &sdk.ElicitResult{Action: "decline"}, nil
+				},
+			}, version)
+			call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "hello"}, false)
+			call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "reply", "reply_id": "m1"}, false)
+			call(t, cs, "mark_read", map[string]any{"chat": "chat1", "id": "m2"}, false)
+			if prompts.Load() != 0 || len(f.writes) != 3 || <-f.writes != [3]string{"chat1", "hello", ""} || <-f.writes != [3]string{"chat1", "reply", "m1"} || <-f.writes != [3]string{"chat1", "", "m2"} {
+				t.Fatal("expected one write per host call and no connector prompts")
+			}
+		})
+	}
+}
+
+func TestOldConfirmationCannotTriggerWrite(t *testing.T) {
 	opts := &sdk.ClientOptions{MultiRoundTrip: &sdk.MultiRoundTripOptions{Disabled: true}}
-	f, cs, url := startVersion(t, opts, "2026-07-28")
+	f, cs, _ := startVersion(t, opts, "2026-07-28")
 	if cs.ID() != "" {
 		t.Fatal("expected stateless modern MCP")
 	}
-	send := func(client *sdk.ClientSession, text, state string) *sdk.CallToolResult {
-		t.Helper()
-		p := &sdk.CallToolParams{Name: "send_text", Arguments: map[string]any{"chat": "chat1", "text": text}, RequestState: state}
-		if state != "" {
-			p.InputResponses = sdk.InputResponseMap{"approval": &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}}
-		}
-		result, err := client.CallTool(t.Context(), p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return result
-	}
-	ask := func() string {
-		r := send(cs, "hello", "")
-		form, ok := r.InputRequests["approval"].(*sdk.ElicitParams)
-		if !ok || !r.NeedsInput() || r.RequestState == "" || !strings.Contains(form.Message, "hello") || !strings.Contains(form.Message, "chat1") {
-			t.Fatal("missing exact approval")
-		}
-		return r.RequestState
-	}
-	b, err := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, opts).Connect(t.Context(), &sdk.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: bearer("B")}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
-	if !send(b, "hello", ask()).IsError || !send(cs, "different", ask()).IsError || !send(cs, "hello", "unknown").IsError || len(f.writes) != 0 {
-		t.Fatal("invalid approval used")
-	}
-	declined := ask()
 	res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{
-		Name: "send_text", Arguments: map[string]any{"chat": "chat1", "text": "hello"}, RequestState: declined,
-		InputResponses: sdk.InputResponseMap{"approval": &sdk.ElicitResult{Action: "decline"}},
+		Name: "send_text", Arguments: map[string]any{"chat": "chat1", "text": "hello"}, RequestState: "old",
+		InputResponses: sdk.InputResponseMap{"approval": &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}},
 	})
-	if err != nil || !res.IsError || !send(cs, "hello", declined).IsError || len(f.writes) != 0 {
-		t.Fatal("declined approval reused")
-	}
-	state := ask()
-	if send(cs, "hello", state).IsError || !send(cs, "hello", state).IsError || len(f.writes) != 1 {
-		t.Fatal("one-use approval failed")
+	if err != nil || !res.IsError || len(f.writes) != 0 {
+		t.Fatal("stale confirmation replayed after upgrade")
 	}
 }
 
@@ -185,20 +168,12 @@ func call(t *testing.T, cs *sdk.ClientSession, name string, args map[string]any,
 	return string(raw)
 }
 
-func TestRevokedBeforeApprovedWrite(t *testing.T) {
-	var f *fixture
-	ready := make(chan struct{})
-	opts := &sdk.ClientOptions{ElicitationHandler: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-		<-ready
-		// Admit the form response over HTTP, then revoke before the tool resumes.
-		f.revokeAfterPOST.Store(true)
-		return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
-	}}
-	f, cs, _ := start(t, opts)
-	close(ready)
+func TestRevokedBeforeWrite(t *testing.T) {
+	f, cs, _ := start(t, nil)
+	f.revokeAfterPOST.Store(true)
 	call(t, cs, "mark_read", map[string]any{"chat": "chat1", "id": "m2"}, true)
 	if !f.revoked.Load() || len(f.writes) != 0 {
-		t.Fatal("grant not checked after confirmation")
+		t.Fatal("grant not checked before write")
 	}
 	f.revoked.Store(false)
 }
@@ -231,7 +206,7 @@ func TestGrantIsolation(t *testing.T) {
 	call(t, cs, "status", map[string]any{}, false)
 }
 
-func TestReadsAndMissingApproval(t *testing.T) {
+func TestReadsAndInvalidWrite(t *testing.T) {
 	f, cs, _ := start(t, nil)
 	for name, args := range map[string]map[string]any{
 		"recent_messages": {}, "chat_history": {"chat": "chat1"}, "search_messages": {"query": "needle"},
@@ -244,9 +219,9 @@ func TestReadsAndMissingApproval(t *testing.T) {
 	for _, args := range []map[string]any{{"account": "other"}, {"limit": 101}, {"offset": -1}} {
 		call(t, cs, "recent_messages", args, true)
 	}
-	call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "test"}, true)
+	call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": " "}, true)
 	if len(f.writes) != 0 {
-		t.Fatal("sent without elicitation")
+		t.Fatal("sent empty message")
 	}
 }
 
@@ -312,40 +287,8 @@ func TestAttachmentContent(t *testing.T) {
 	}
 }
 
-func TestEveryWriteRequiresFreshApproval(t *testing.T) {
-	prompts := make(chan string, 10)
-	answers := make(chan *sdk.ElicitResult, 10)
-	f, cs, _ := start(t, &sdk.ClientOptions{ElicitationHandler: func(ctx context.Context, r *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-		if r.Params.Mode != "form" || r.Params.RequestedSchema == nil {
-			return nil, errors.New("expected form")
-		}
-		prompts <- r.Params.Message
-		return <-answers, nil
-	}})
-	accept := &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}
-	args := map[string]any{"chat": "chat1", "text": "exact text", "reply_id": "m1"}
-	for _, answer := range []*sdk.ElicitResult{accept, {Action: "decline"}, {Action: "accept", Content: map[string]any{"confirm": false}}, {Action: "accept"}} {
-		answers <- answer
-		call(t, cs, "send_text", args, answer != accept)
-		if len(prompts) != 1 {
-			t.Fatal("expected fresh prompt")
-		}
-		msg := <-prompts
-		for _, part := range []string{"owner", "chat1", "exact text", "m1", `Display\u0020\u0020\"Name\"`, `original\n\"text\"`} {
-			if !strings.Contains(msg, part) {
-				t.Fatal(msg)
-			}
-		}
-	}
-	if len(f.writes) != 1 || <-f.writes != [3]string{"chat1", "exact text", "m1"} {
-		t.Fatal("unexpected send")
-	}
-	answers <- accept
-	call(t, cs, "mark_read", map[string]any{"chat": "chat1", "id": "m2"}, false)
-	if len(prompts) != 1 || !strings.Contains(<-prompts, "m2") || len(f.writes) != 1 || <-f.writes != [3]string{"chat1", "", "m2"} {
-		t.Fatal("unexpected mark read")
-	}
-	answers <- accept
+func TestAmbiguousSendIsNotRetried(t *testing.T) {
+	f, cs, _ := start(t, nil)
 	result := call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "ambiguous"}, true)
 	if len(f.writes) != 1 || strings.Contains(result, "private failure") {
 		t.Fatal(result)
@@ -353,31 +296,22 @@ func TestEveryWriteRequiresFreshApproval(t *testing.T) {
 }
 
 func TestWritePreflight(t *testing.T) {
-	var prompts atomic.Int32
-	f, cs, _ := start(t, &sdk.ClientOptions{ElicitationHandler: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-		prompts.Add(1)
-		return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
-	}})
-	call(t, cs, "send_text", map[string]any{"chat": "chat1", "reply_id": "edited", "text": "reply"}, true)
-	if prompts.Load() != 1 || f.previewCount.Load() != 2 || len(f.writes) != 0 {
-		t.Fatal("changed quote must stop an approved reply")
-	}
+	f, cs, _ := start(t, nil)
 	for name, args := range map[string]map[string]any{
 		"send_text": {"chat": "unknown", "text": "hello"},
 		"mark_read": {"chat": "unknown", "id": "m2"},
 	} {
 		result := call(t, cs, name, args, true)
-		if prompts.Load() != 1 || len(f.writes) != 0 || strings.Contains(result, "private recipient error") {
-			t.Fatalf("%s: invalid recipient prompted, wrote or leaked private error", name)
+		if len(f.writes) != 0 || strings.Contains(result, "private recipient error") {
+			t.Fatalf("%s: invalid recipient wrote or leaked private error", name)
 		}
 	}
 }
 
 func TestNoTruncatedApproval(t *testing.T) {
-	f, cs, _ := start(t, &sdk.ClientOptions{ElicitationHandler: func(context.Context, *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
-		return &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
-	}})
+	f, cs, _ := start(t, nil)
 	call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": strings.Repeat("x", 1990)}, true)
+	call(t, cs, "send_text", map[string]any{"chat": "chat1", "reply_id": "", "text": strings.Repeat("x", 1968)}, true)
 	if len(f.writes) > 0 {
 		t.Fatal("sent without showing all text")
 	}
