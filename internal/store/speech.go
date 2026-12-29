@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -71,6 +72,9 @@ type Jobs struct {
 	HasMore bool  `json:"hasMore"`
 }
 
+// Terminal outcomes are distinct from a storage or network failure.
+var ErrWithdrawn = errors.New("voice note no longer eligible")
+var ErrInvalidAudio = errors.New("invalid voice note audio")
 var errNote = errors.New("voice note unavailable")
 
 const notes = ` FROM voice_notes JOIN messages USING(seq) JOIN attachments USING(seq) WHERE expires=0 AND edited=0 AND kind='audio' `
@@ -160,13 +164,16 @@ func (s *Store) Source(p Policy, r Ref) (string, string, error) {
 	filter, args := p.filter()
 	var chat, id string
 	err := s.db.QueryRow(`SELECT chat,id`+notes+filter+` AND job=? AND revision=? AND status=''`, append(args, r.ID, r.Revision)...).Scan(&chat, &id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", ErrWithdrawn
+	}
 	return chat, id, err
 }
 
 func (s *Store) Finish(p Policy, r Ref, status, text string) error {
 	switch status {
 	case "completed":
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" || len(text) > 65536 {
 			return errNote
 		}
 	case "invalid", "unavailable", "uncertain", "cancelled":
@@ -185,6 +192,9 @@ func (s *Store) Finish(p Policy, r Ref, status, text string) error {
 	var seq int64
 	var prior, body string
 	if err = tx.QueryRow(`SELECT seq,status,transcript`+notes+filter+` AND job=? AND revision=?`, append(args, r.ID, r.Revision)...).Scan(&seq, &prior, &body); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrWithdrawn
+		}
 		return err
 	}
 	if prior != "" {

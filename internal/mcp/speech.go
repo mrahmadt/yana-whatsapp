@@ -53,6 +53,12 @@ func Services(next http.Handler, authenticate func(*http.Request) (auth.ServiceG
 			return nil, invalid
 		}
 		b, err := g.account.SpeechInput(ctx, g.Policy, in)
+		if errors.Is(err, store.ErrWithdrawn) {
+			return map[string]string{"status": "unavailable"}, nil
+		}
+		if errors.Is(err, store.ErrInvalidAudio) {
+			return map[string]string{"status": "invalid"}, nil
+		}
 		if err != nil || len(b) == 0 || len(b) > 4<<20 {
 			return nil, serviceError
 		}
@@ -64,10 +70,13 @@ func Services(next http.Handler, authenticate func(*http.Request) (auth.ServiceG
 		Text   string `json:"text,omitempty"`
 	}
 	serviceTool(worker, "service_finish", func(_ context.Context, g serviceAccess, in finish) (any, error) {
-		if !validRef(in.Ref) {
+		if !validRef(in.Ref) || len(in.Text) > 65536 {
 			return nil, invalid
 		}
 		err := g.Guard(func() error { return g.account.SpeechFinish(g.Policy, in.Ref, in.Status, in.Text) })
+		if errors.Is(err, store.ErrWithdrawn) {
+			return map[string]bool{"accepted": false}, nil
+		}
 		return map[string]bool{"accepted": true}, err
 	})
 	handler := http.MaxBytesHandler(sdk.NewStreamableHTTPHandler(func(r *http.Request) *sdk.Server {
@@ -75,7 +84,7 @@ func Services(next http.Handler, authenticate func(*http.Request) (auth.ServiceG
 			return picker
 		}
 		return worker
-	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true}), 64<<10)
+	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true}), 512<<10)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g, ok := authenticate(r)
 		if !ok {

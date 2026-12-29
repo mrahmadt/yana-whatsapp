@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,11 +24,28 @@ func (speechFixture) SpeechPending(store.Policy) (store.Jobs, error) {
 	return store.Jobs{Jobs: []store.Job{}}, nil
 }
 
-func (speechFixture) SpeechInput(context.Context, store.Policy, store.Ref) ([]byte, error) {
+func (speechFixture) SpeechInput(_ context.Context, _ store.Policy, ref store.Ref) ([]byte, error) {
+	switch ref.ID {
+	case "gone":
+		return nil, store.ErrWithdrawn
+	case "invalid":
+		return nil, store.ErrInvalidAudio
+	case "temporary":
+		return nil, errors.New("network")
+	}
 	return []byte("audio"), nil
 }
 
-func (speechFixture) SpeechFinish(store.Policy, store.Ref, string, string) error { return nil }
+func (speechFixture) SpeechFinish(_ store.Policy, r store.Ref, _ string, _ string) error {
+	switch r.ID {
+	case "gone":
+		return store.ErrWithdrawn
+	case "temporary":
+		return errors.New("storage")
+	}
+	return nil
+}
+
 func TestSeparateServiceTools(t *testing.T) {
 	ctx := t.Context()
 	normal := New(func(r *http.Request) (string, bool) { return "id", r.Header.Get("Authorization") == "Bearer ordinary" }, func(string) Account { return &fixture{} })
@@ -50,6 +68,9 @@ func TestSeparateServiceTools(t *testing.T) {
 		list, err := c.ListTools(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if key == "worker" {
+			checkSpeechOutcomes(t, c)
 		}
 		seen := map[string]bool{}
 		for _, tool := range list.Tools {
@@ -74,6 +95,38 @@ func TestSeparateServiceTools(t *testing.T) {
 			if r.StructuredContent == nil || strings.Contains(string(b), "hidden") {
 				t.Fatal(name, string(b))
 			}
+		}
+	}
+}
+
+func checkSpeechOutcomes(t *testing.T, c *sdk.ClientSession) {
+	t.Helper()
+	escaped := strings.Repeat("\x01", 65536)
+	for _, tc := range []struct{ name, id, text, want string }{
+		{"service_input", "gone", "", `{"status":"unavailable"}`},
+		{"service_input", "invalid", "", `{"status":"invalid"}`},
+		{"service_input", "temporary", "", ""},
+		{"service_finish", "gone", "text", `{"accepted":false}`},
+		{"service_finish", "temporary", "text", ""},
+		{"service_finish", "ok", escaped, `{"accepted":true}`},
+		{"service_finish", "ok", escaped + "x", ""},
+	} {
+		args := map[string]any{"id": tc.id, "revision": "r"}
+		if tc.text != "" {
+			args["status"] = "completed"
+			args["text"] = tc.text
+		}
+		r, err := c.CallTool(t.Context(), &sdk.CallToolParams{Name: tc.name, Arguments: args})
+		if err != nil {
+			t.Fatal(tc.name, tc.id, err)
+		}
+		b, _ := json.Marshal(r.StructuredContent)
+		if tc.want == "" {
+			if !r.IsError || r.StructuredContent != nil {
+				t.Fatal("expected tool error", tc.id, string(b))
+			}
+		} else if r.IsError || string(b) != tc.want || len(r.Content) != 0 {
+			t.Fatal(tc.name, tc.id, string(b), r.IsError)
 		}
 	}
 }

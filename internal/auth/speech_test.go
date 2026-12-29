@@ -92,3 +92,49 @@ func TestServiceExchange(t *testing.T) {
 		t.Fatal("service held account open")
 	}
 }
+
+func TestCurrentGenerationRecovery(t *testing.T) {
+	p := fixture(t)
+	token := p.exchange(p.code(p.open()))
+	q := url.Values{"resource": {base + "/mcp"}, "scope": {"speech.transcribe.v1"}, "grant_type": {"urn:yana:service"}, "account_token": {token}, "action": {"current"}}
+	current := func() string {
+		t.Helper()
+		r := data(p.call("/token", q.Encode(), 200))
+		if len(r) != 1 || r["generation"] == nil {
+			t.Fatal("current must return only generation")
+		}
+		return r["generation"].(string)
+	}
+	if current() != "none" {
+		t.Fatal("new account")
+	}
+	activate := func(previous string) map[string]any {
+		v := url.Values{}
+		for k := range q {
+			v.Set(k, q.Get(k))
+		}
+		v.Set("action", "activate")
+		v.Set("previous", previous)
+		v.Set("policy", `{"mode":"all","since":1}`)
+		return data(p.call("/token", v.Encode(), 200))
+	}
+	first := activate("none")
+	p.restart()
+	gen := current()
+	if gen != first["generation"] {
+		t.Fatal("lost response recovery")
+	}
+	q.Set("account_token", first["access_token"].(string))
+	p.call("/token", q.Encode(), 400)
+	q.Set("account_token", token)
+	second := activate(gen)
+	if current() != second["generation"] || current() == gen {
+		t.Fatal("replacement")
+	}
+	p.call("/revoke", "token="+second["access_token"].(string), 200)
+	if current() != "none" {
+		t.Fatal("revoked")
+	}
+	p.register()
+	p.call("/token", q.Encode(), 400)
+}

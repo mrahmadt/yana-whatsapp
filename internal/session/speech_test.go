@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
@@ -51,14 +52,29 @@ func TestVoiceNoteInput(t *testing.T) {
 	if _, err = a.speechInput(t.Context(), p, ref, fetch, PrepareAudio); err == nil {
 		t.Fatal("missing audio")
 	}
+	for _, tc := range []struct{ failure, want error }{{wa.ErrMediaDownloadFailedWith404, store.ErrWithdrawn}, {wa.ErrMediaDownloadFailedWith410, store.ErrWithdrawn}, {wa.ErrInvalidMediaSHA256, store.ErrInvalidAudio}, {context.DeadlineExceeded, context.DeadlineExceeded}} {
+		fetch = func(context.Context, store.Download) ([]byte, error) { return nil, tc.failure }
+		if _, err = a.speechInput(t.Context(), p, ref, fetch, PrepareAudio); !errors.Is(err, tc.want) {
+			t.Fatalf("%v: %v", tc.failure, err)
+		}
+	}
 	fetch = func(context.Context, store.Download) ([]byte, error) { return []byte("0000ftypabcd"), nil }
+	if _, err = a.speechInput(t.Context(), p, ref, fetch, PrepareAudio); !errors.Is(err, store.ErrInvalidAudio) {
+		t.Fatal("truncated clip", err)
+	}
+	a.online = false
+	page, err := a.SpeechChoices(t.Context(), "notes", "")
+	if err != nil || len(page.Items) != 1 || page.Items[0].Label != peer.String() {
+		t.Fatal("offline fallback", page, err)
+	}
+	a.online = true
 	convert := func(context.Context, []byte) ([]byte, error) {
 		if err := s.Revoke(peer.String(), "note", peer.String()); err != nil {
 			t.Fatal(err)
 		}
 		return []byte("converted"), nil
 	}
-	if b, err := a.speechInput(t.Context(), p, ref, fetch, convert); err == nil || len(b) != 0 {
+	if b, err := a.speechInput(t.Context(), p, ref, fetch, convert); !errors.Is(err, store.ErrWithdrawn) || len(b) != 0 {
 		t.Fatal("withdrawn audio")
 	}
 	if _, err = s.Find(peer.String(), "note", now); err == nil {

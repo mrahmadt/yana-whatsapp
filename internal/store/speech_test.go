@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestSpeechLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	search(t, s, "pear", connected)
-	if s.Finish(p, ref, "completed", "pear") == nil {
+	if !errors.Is(s.Finish(p, ref, "completed", "pear"), ErrWithdrawn) {
 		t.Fatal("edited")
 	}
 }
@@ -118,7 +119,7 @@ func TestSpeechPagesAndWithdrawal(t *testing.T) {
 	if err = s.Revoke(chat, id, "bob"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.Source(p, r); err == nil || s.Finish(p, r, "completed", "pear") == nil {
+	if _, _, err = s.Source(p, r); !errors.Is(err, ErrWithdrawn) || !errors.Is(s.Finish(p, r, "completed", "pear"), ErrWithdrawn) {
 		t.Fatal("withdrawn")
 	}
 }

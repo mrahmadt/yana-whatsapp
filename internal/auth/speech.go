@@ -82,19 +82,27 @@ func (s *Server) issueService(w http.ResponseWriter, c *client, q url.Values) {
 			return
 		}
 		expires = time.Now().Unix() + 120
-	case "activate":
-		var ok bool
-		p, ok = policy(q.Get("policy"))
-		if !ok {
-			invalid(w)
-			return
-		}
+	case "activate", "current":
 		var current string
 		err := s.db.QueryRow(`SELECT generation FROM oauth_services WHERE client=? AND picker=0`, c.id).Scan(&current)
 		if errors.Is(err, sql.ErrNoRows) {
 			current = "none"
 		} else if err != nil {
 			unavailable(w)
+			return
+		}
+		if q.Get("action") == "current" {
+			if q.Has("policy") || q.Has("previous") {
+				invalid(w)
+				return
+			}
+			reply(w, 200, object{"generation": current})
+			return
+		}
+		var ok bool
+		p, ok = policy(q.Get("policy"))
+		if !ok {
+			invalid(w)
 			return
 		}
 		if current != q.Get("previous") {

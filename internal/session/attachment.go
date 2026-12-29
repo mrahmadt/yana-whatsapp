@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"regexp"
@@ -102,7 +103,11 @@ func (a *Account) fetch(ctx context.Context, d store.Download) ([]byte, error) {
 }
 
 func (a *Account) attachment(ctx context.Context, chat, id string, fetch func(context.Context, store.Download) ([]byte, error)) (string, []byte, error) {
-	return a.loadAttachment(ctx, chat, id, fetch, false)
+	kind, data, err := a.loadAttachment(ctx, chat, id, fetch, false)
+	if err != nil && !errors.Is(err, ErrOffline) {
+		return "", nil, errAttachment
+	}
+	return kind, data, err
 }
 
 type mediaFetch func(context.Context, store.Download) ([]byte, error)
@@ -119,12 +124,18 @@ func (a *Account) loadAttachment(ctx context.Context, chat, id string, fetch med
 		return "", nil, err
 	}
 	d, err := s.Download(chat, id, time.Now())
-	if err != nil || !validDownload(d) {
-		return "", nil, errAttachment
+	if err != nil {
+		return "", nil, downloadError(err)
+	}
+	if !validDownload(d) {
+		return "", nil, store.ErrInvalidAudio
 	}
 	data, err := fetch(ctx, d)
-	if err != nil || uint64(len(data)) != d.Length {
-		return "", nil, errAttachment
+	if err != nil {
+		return "", nil, downloadError(err)
+	}
+	if uint64(len(data)) != d.Length {
+		return "", nil, store.ErrInvalidAudio
 	}
 	mime := attachmentMIME(d.Kind, data)
 	// The speech converter performs its own Ogg/MP4 checks. Never expose
@@ -132,8 +143,11 @@ func (a *Account) loadAttachment(ctx context.Context, chat, id string, fetch med
 	if speech && d.Kind == "audio" && len(data) >= 12 && string(data[4:8]) == "ftyp" {
 		mime = "audio/mp4"
 	}
-	if mime == "" || ctx.Err() != nil {
-		return "", nil, errAttachment
+	if ctx.Err() != nil {
+		return "", nil, ctx.Err()
+	}
+	if mime == "" {
+		return "", nil, store.ErrInvalidAudio
 	}
 	// An account can disconnect or a message disappear during the transfer.
 	current, err := a.access(true)
@@ -141,7 +155,7 @@ func (a *Account) loadAttachment(ctx context.Context, chat, id string, fetch med
 		return "", nil, ErrOffline
 	}
 	if _, err := s.Download(chat, id, time.Now()); err != nil {
-		return "", nil, errAttachment
+		return "", nil, downloadError(err)
 	}
 	return mime, data, nil
 }
@@ -171,4 +185,15 @@ func attachmentMIME(kind string, data []byte) string {
 		}
 	}
 	return ""
+}
+
+func downloadError(err error) error {
+	switch {
+	case errors.Is(err, sql.ErrNoRows), errors.Is(err, wa.ErrMediaDownloadFailedWith404), errors.Is(err, wa.ErrMediaDownloadFailedWith410):
+		return store.ErrWithdrawn
+	case errors.Is(err, wa.ErrInvalidMediaHMAC), errors.Is(err, wa.ErrInvalidMediaEncSHA256), errors.Is(err, wa.ErrInvalidMediaSHA256), errors.Is(err, wa.ErrFileLengthMismatch):
+		return store.ErrInvalidAudio
+	default:
+		return err
+	}
 }
