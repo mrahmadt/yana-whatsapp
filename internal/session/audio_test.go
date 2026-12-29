@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/mrahmadt/yana-whatsapp/internal/store"
@@ -53,5 +54,21 @@ func TestPackagedAudio(t *testing.T) {
 			t.Fatal(name, err)
 		}
 		t.Log(name, len(out))
+	}
+}
+
+// Real WhatsApp voice notes end without the flag that marks the last page.
+func TestOggNeedsWholePagesOnly(t *testing.T) {
+	page := func(flags byte) string {
+		return "OggS\x00" + string([]byte{flags}) + strings.Repeat("\x00", 20) + "\x01\x02ab"
+	}
+	real := page(2) + page(0) + page(0)
+	for input, want := range map[string]bool{
+		real: true, real + page(4): true,
+		real[:len(real)-1]: false, real + "x": false, page(2): false, "": false,
+	} {
+		if completeOgg([]byte(input)) != want {
+			t.Fatalf("%q", input)
+		}
 	}
 }

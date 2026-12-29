@@ -64,8 +64,10 @@ func PrepareAudio(ctx context.Context, input []byte) ([]byte, error) {
 }
 
 // FFmpeg accepts premature EOF. In addition to checking the download length,
-// require a final Ogg page or complete, explicitly sized MP4 boxes.
+// require whole Ogg pages or complete, explicitly sized MP4 boxes. WhatsApp's
+// own recordings do not mark their last Ogg page.
 func completeOgg(b []byte) bool {
+	pages := 0
 	for len(b) >= 27 && string(b[:4]) == "OggS" {
 		header := 27 + int(b[26])
 		if header > len(b) {
@@ -78,12 +80,10 @@ func completeOgg(b []byte) bool {
 		if size > len(b) {
 			return false
 		}
-		if b[5]&4 != 0 {
-			return size == len(b)
-		}
 		b = b[size:]
+		pages++
 	}
-	return false
+	return len(b) == 0 && pages > 1
 }
 
 func completeMP4(b []byte) bool {
