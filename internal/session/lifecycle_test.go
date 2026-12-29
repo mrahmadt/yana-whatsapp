@@ -25,6 +25,14 @@ func linked(t *testing.T, m *Manager) *Account {
 	return a
 }
 
+func saveLogin(t *testing.T, a *Account) {
+	t.Helper()
+	a.device.client.Store.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
+	if err := a.device.client.Store.Save(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func exists(path ...string) bool {
 	_, err := os.Stat(filepath.Join(path...))
 	return !os.IsNotExist(err)
@@ -99,10 +107,7 @@ func TestOwnerReconnectsOnlyAfterRestrictionEnds(t *testing.T) {
 	}
 	m.dial = dial
 	a := linked(t, m)
-	a.device.client.Store.Account = &waAdv.ADVSignedDeviceIdentity{Details: []byte{1}, AccountSignature: make([]byte, 64), AccountSignatureKey: make([]byte, 32), DeviceSignature: make([]byte, 64)}
-	if err := a.device.client.Store.Save(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	saveLogin(t, a)
 	a.observe(&events.TemporaryBan{Expire: time.Hour})
 	if m.ConnectionState("one") != "unknown" {
 		t.Fatal("offered a reconnect during the restriction")
@@ -144,5 +149,27 @@ func TestOwnerReconnectsOnlyAfterRestrictionEnds(t *testing.T) {
 	}
 	if got, err := b.Messages("", "marker", "", 0, 10); err != nil || len(got) != 1 {
 		t.Fatal("lost collected messages", got, err)
+	}
+}
+
+func TestReconnectShowsQRAfterWhatsAppDroppedTheDevice(t *testing.T) {
+	m := NewManager(t.TempDir())
+	defer m.Close()
+	a := linked(t, m)
+	saveLogin(t, a)
+	a.observe(&events.TemporaryBan{})
+	m.dial = func(a *Account) error {
+		a.observe(&events.LoggedOut{})
+		return nil
+	}
+	if err := m.Pair(t.Context(), "one", nil); err == nil {
+		t.Fatal("claimed a dropped device is connected")
+	}
+	next, err := m.open(t.Context(), "one", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.device.Linked() {
+		t.Fatal("the next reconnect would not show a QR code")
 	}
 }

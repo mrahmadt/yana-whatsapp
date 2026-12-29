@@ -280,9 +280,15 @@ func (m *Manager) resume(ctx context.Context, id string, a *Account) error {
 	ok := detach() && err == nil && a.online
 	// Its grant was approved before; no exchange is needed to restore access.
 	a.active = ok
+	gone := a.loggedOut
 	a.mu.Unlock()
 	if ok {
 		return nil
+	}
+	if gone {
+		// WhatsApp dropped this login. Closing below may stop the client's own
+		// deletion; without it the next reconnect would never show a QR code.
+		_ = c.Store.Delete(context.WithoutCancel(ctx))
 	}
 	m.mu.Lock()
 	if m.slots[id] == a {
