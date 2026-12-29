@@ -2,8 +2,11 @@ package session
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"testing"
+
+	"github.com/mrahmadt/yana-whatsapp/internal/store"
 )
 
 func TestAudioLimits(t *testing.T) {
@@ -25,6 +28,11 @@ func TestAudioLimits(t *testing.T) {
 func TestPackagedAudio(t *testing.T) {
 	if os.Getenv("CONNECTOR_AUDIO_TEST") != "1" {
 		t.Skip("requires the connector image")
+	}
+	// Complete box framing, but no decodable media. This must leave the queue.
+	bad := []byte("\x00\x00\x00\x0cftypabcd\x00\x00\x00\x08moov\x00\x00\x00\x08mdat")
+	if _, err := PrepareAudio(t.Context(), bad); !completeMP4(bad) || !errors.Is(err, store.ErrInvalidAudio) {
+		t.Fatal("expected terminal decode error", err)
 	}
 	for _, name := range []string{"short.ogg", "note.ogg", "ordinary.mp4", "small.mp4", "broken.ogg", "short.ogg"} {
 		b, err := os.ReadFile("/samples/" + name)

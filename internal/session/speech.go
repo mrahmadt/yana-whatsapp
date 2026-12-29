@@ -107,8 +107,7 @@ func (a *Account) speechInput(ctx context.Context, p store.Policy, r store.Ref, 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	// PrepareAudio combines malformed clips and local execution failures in
-	// one error. Only reject permanently when the bytes prove the failure.
+	// Reject malformed framing even before the decoder can run.
 	if err != nil {
 		if kind == "audio/ogg" && !completeOgg(b) || kind == "audio/mp4" && !completeMP4(b) {
 			return nil, store.ErrInvalidAudio

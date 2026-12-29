@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"os/exec"
 	"time"
+
+	"github.com/mrahmadt/yana-whatsapp/internal/store"
 )
 
 var converter = make(chan struct{}, 1)
@@ -47,6 +49,15 @@ func PrepareAudio(ctx context.Context, input []byte) ([]byte, error) {
 	cmd.Stdin = bytes.NewReader(input)
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil || output.data.Len() == 0 {
+		// The pinned Linux FFmpeg returns the low byte of AVERROR_INVALIDDATA
+		// or AVERROR_EOF for malformed input. Keep helper setup failures
+		// (70/71), signals and timeouts retryable.
+		if exit, ok := err.(*exec.ExitError); ok && ctx.Err() == nil {
+			switch exit.ExitCode() {
+			case 183, 187:
+				return nil, store.ErrInvalidAudio
+			}
+		}
 		return nil, errAttachment
 	}
 	return output.data.Bytes(), nil
