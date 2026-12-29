@@ -7,6 +7,19 @@ The host enforces permissions for sending messages, replying and sending read
 receipts. The connector does not prompt again. Keep its listener private:
 a client with a valid account bearer can invoke these tools directly.
 
+## Stored data
+
+Each linked account has its own directory with its messages and device keys.
+
+- Removing an account deletes its messages at once. The keys are deleted when
+  WhatsApp confirms the unlink. If WhatsApp has restricted the account, the
+  keys are deleted without that confirmation: also remove the linked device on
+  the phone.
+- Signing out on the phone keeps the messages, so the same account can
+  reconnect and keep its history. Remove the account to delete them.
+- After a restriction the connector never reconnects by itself. The owner can
+  reconnect when it has ended.
+
 ## License
 
 Copyright 2026 Yana WhatsApp connector contributors.

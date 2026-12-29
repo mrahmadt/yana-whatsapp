@@ -17,6 +17,7 @@ var ErrRestricted = errors.New("device stopped; check account status")
 var ErrOffline = errors.New("account unavailable")
 
 type Manager struct {
+	dial   func(*Account) error // Opens a saved login. Replaced in tests.
 	root   string
 	mu     sync.Mutex
 	slots  map[string]*Account
@@ -37,7 +38,9 @@ type Account struct {
 }
 
 func NewManager(root string) *Manager {
-	return &Manager{root: root, slots: make(map[string]*Account)}
+	return &Manager{root: root, slots: make(map[string]*Account), dial: func(a *Account) error {
+		return a.device.client.ConnectContext(a.device.lifetime)
+	}}
 }
 
 func (m *Manager) open(ctx context.Context, id string, restore bool) (*Account, error) {
@@ -47,7 +50,7 @@ func (m *Manager) open(ctx context.Context, id string, restore bool) (*Account, 
 		return nil, ErrPairing
 	}
 	dir := filepath.Join(m.root, id)
-	if _, err := os.Stat(filepath.Join(dir, "restricted")); !os.IsNotExist(err) {
+	if marked, until := restriction(dir); marked && (restore || time.Now().Before(until)) {
 		return nil, ErrRestricted
 	}
 	binding, err := os.ReadFile(filepath.Join(dir, "identity"))
@@ -83,6 +86,17 @@ func (m *Manager) open(ctx context.Context, id string, restore bool) (*Account, 
 	return a, nil
 }
 
+// A saved restriction blocks every automatic connection. The owner may
+// reconnect after its end; the end is zero when WhatsApp gave none.
+func restriction(dir string) (marked bool, until time.Time) {
+	text, err := os.ReadFile(filepath.Join(dir, "restricted"))
+	if err != nil {
+		return !os.IsNotExist(err), time.Time{}
+	}
+	until, _ = time.Parse(time.RFC3339, string(text))
+	return true, until
+}
+
 func (a *Account) observe(event any) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -94,17 +108,20 @@ func (a *Account) observe(event any) {
 	case *events.Connected:
 		identity := a.device.Identity()
 		if identity == "" || a.identity != "" && a.identity != identity {
-			a.fail(false)
+			a.fail("")
 			return
 		}
 		if a.messages == nil {
 			s, err := store.Bind(a.db, identity, now)
 			if err != nil || os.WriteFile(filepath.Join(a.dir, "identity"), []byte(identity), 0600) != nil {
-				a.fail(false)
+				a.fail("")
 				return
 			}
 			a.identity = identity
 			a.messages = s
+		}
+		if err := os.Remove(filepath.Join(a.dir, "restricted")); err != nil && !os.IsNotExist(err) {
+			a.gap = true
 		}
 		a.online = true
 		a.signal()
@@ -119,11 +136,11 @@ func (a *Account) observe(event any) {
 		a.online = false
 		a.signal()
 	case *events.TemporaryBan:
-		a.fail(true)
+		a.fail(now.Add(e.Expire).Format(time.RFC3339))
 	case *events.ConnectFailure:
 		a.fail(restricted(e.Reason))
 	case events.PermanentDisconnect:
-		a.fail(false)
+		a.fail("")
 	case *events.OfflineSyncCompleted:
 		a.lastSync = now
 	case *events.Message, *events.HistorySync:
@@ -141,19 +158,19 @@ func (a *Account) signal() {
 	}
 }
 
-func restricted(reason events.ConnectFailureReason) bool {
-	return reason == events.ConnectFailureTempBanned || reason == events.ConnectFailureMainDeviceGone || reason == events.ConnectFailureUnknownLogout
+func restricted(reason events.ConnectFailureReason) string {
+	if reason == events.ConnectFailureTempBanned || reason == events.ConnectFailureMainDeviceGone || reason == events.ConnectFailureUnknownLogout {
+		return "stop"
+	}
+	return ""
 }
 
-func (a *Account) fail(persist bool) {
+// A marker survives a restart. Without one, the next start may connect again.
+func (a *Account) fail(marker string) {
 	a.online = false
 	a.stopped = true
 	a.device.stop()
-	marker := "stop"
-	if a.loggedOut {
-		marker = "logged-out"
-	}
-	if persist && os.WriteFile(filepath.Join(a.dir, "restricted"), []byte(marker), 0600) != nil {
+	if marker != "" && os.WriteFile(filepath.Join(a.dir, "restricted"), []byte(marker), 0600) != nil {
 		a.gap = true
 	}
 	a.signal()
@@ -190,7 +207,7 @@ func (m *Manager) Restore(ctx context.Context, id string) error {
 	c.InitialAutoReconnect = true
 	c.AddEventHandler(a.observe)
 	go func() {
-		if c.ConnectContext(a.device.lifetime) != nil {
+		if m.dial(a) != nil {
 			a.mu.Lock()
 			a.gap = true
 			a.mu.Unlock()
@@ -204,7 +221,7 @@ func (m *Manager) Pair(ctx context.Context, id string, show func([]byte) error) 
 	prev := m.slots[id]
 	if prev != nil {
 		prev.mu.Lock()
-		resume := prev.loggedOut && !prev.stopped
+		resume := prev.loggedOut || prev.stopped
 		live := prev.online && prev.active && !prev.closed
 		prev.mu.Unlock()
 		if !resume {
@@ -222,14 +239,14 @@ func (m *Manager) Pair(ctx context.Context, id string, show func([]byte) error) 
 	if err != nil {
 		return err
 	}
+	if a.device.Linked() {
+		return m.resume(ctx, id, a)
+	}
 	defer func() {
 		if result != nil {
 			m.Abort(id)
 		}
 	}()
-	if a.device.Linked() {
-		return ErrPairing
-	}
 	if err = a.device.Pair(ctx, show, a.observe); err != nil {
 		return err
 	}
@@ -244,6 +261,36 @@ func (m *Manager) Pair(ctx context.Context, id string, show func([]byte) error) 
 		}
 		return nil
 	}
+}
+
+// WhatsApp still knows this login, so the owner's reconnect needs no QR code.
+// A failure closes the slot without unlinking the device.
+func (m *Manager) resume(ctx context.Context, id string, a *Account) error {
+	c := a.device.client
+	c.AddEventHandler(a.observe)
+	detach := context.AfterFunc(ctx, a.device.stop)
+	err := m.dial(a)
+	if err == nil {
+		select {
+		case <-ctx.Done():
+		case <-a.ready:
+		}
+	}
+	a.mu.Lock()
+	ok := detach() && err == nil && a.online
+	// Its grant was approved before; no exchange is needed to restore access.
+	a.active = ok
+	a.mu.Unlock()
+	if ok {
+		return nil
+	}
+	m.mu.Lock()
+	if m.slots[id] == a {
+		delete(m.slots, id)
+	}
+	m.mu.Unlock()
+	a.close()
+	return ErrOffline
 }
 
 func (m *Manager) Activate(id string) error {
@@ -268,14 +315,17 @@ func (m *Manager) ConnectionState(id string) string {
 	m.mu.Lock()
 	a := m.slots[id]
 	m.mu.Unlock()
-	if a == nil {
-		return "unknown"
+	if a != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	switch {
-	case a.closed || a.stopped:
-		return "unknown"
+	case a == nil || a.closed || a.stopped:
+		// Only the owner can bring it back, and not during a restriction.
+		if _, until := restriction(filepath.Join(m.root, id)); time.Now().Before(until) {
+			return "unknown"
+		}
+		return "reconnect"
 	case a.loggedOut:
 		return "reconnect"
 	case !a.active:
@@ -310,7 +360,7 @@ func (m *Manager) Abort(id string) {
 		return
 	}
 	a.mu.Lock()
-	active, fresh, online, stopped := a.active, a.fresh, a.online, a.stopped
+	active, fresh, online := a.active, a.fresh, a.online
 	a.mu.Unlock()
 	if active {
 		m.mu.Unlock()
@@ -324,63 +374,86 @@ func (m *Manager) Abort(id string) {
 		_ = a.device.client.Logout(ctx)
 	}
 	a.close()
-	if fresh && !stopped {
+	if fresh {
 		_ = os.RemoveAll(a.dir)
 	}
 }
 
+// Disconnect finishes the removal of an account whose last grant is gone.
+// Nothing can reach its messages again, so they are deleted at once. The device
+// keys stay until WhatsApp confirms the unlink. A restricted account cannot
+// unlink; its owner can still remove it here and on the phone.
 func (m *Manager) Disconnect(ctx context.Context, id string) error {
+	if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+		return ErrPairing
+	}
+	dir := filepath.Join(m.root, id)
 	m.mu.Lock()
 	a := m.slots[id]
-	if a == nil {
-		m.mu.Unlock()
-		return m.finishDisconnect(ctx, id)
-	}
 	delete(m.slots, id)
 	m.mu.Unlock()
-	defer a.close()
-	a.mu.Lock()
-	gone, online := a.loggedOut, a.online
-	a.active = false
-	a.stopped = true
-	a.mu.Unlock()
-	if !gone {
-		if !online || a.device.client.Logout(ctx) != nil {
-			return ErrOffline
+	gone, online := false, false
+	if a != nil {
+		defer a.close()
+		a.mu.Lock()
+		gone, online = a.loggedOut, a.online
+		a.active, a.stopped, a.messages = false, true, nil
+		a.mu.Unlock()
+		a.db.Close()
+	}
+	if err := deleteMessages(dir); err != nil {
+		return err
+	}
+	if marked, _ := restriction(dir); !gone && !marked {
+		var err error
+		if a == nil {
+			err = unlink(ctx, dir)
+		} else if !online || a.device.client.Logout(ctx) != nil {
+			err = ErrOffline
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if a != nil {
+		a.close()
+	}
+	return os.RemoveAll(dir)
+}
+
+func deleteMessages(dir string) error {
+	files, err := filepath.Glob(filepath.Join(dir, "messages.db*"))
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
+			return err
 		}
 	}
 	return nil
 }
 
-// The last grant was already disabled before a restart. Connect only to
-// finish an explicit unlink, without installing collection handlers.
-func (m *Manager) finishDisconnect(ctx context.Context, id string) error {
-	a, err := m.open(ctx, id, true)
-	if errors.Is(err, ErrRestricted) {
-		// A provider logout confirms removal; a temporary restriction does not.
-		marker, readErr := os.ReadFile(filepath.Join(m.root, id, "restricted"))
-		if readErr == nil && string(marker) == "logged-out" {
-			return nil
-		}
+// Connects only to finish an explicit unlink, without collection handlers.
+func unlink(ctx context.Context, dir string) error {
+	binding, err := os.ReadFile(filepath.Join(dir, "identity"))
+	if os.IsNotExist(err) {
+		return nil
 	}
 	if err != nil {
 		return err
 	}
-	defer func() {
-		m.mu.Lock()
-		delete(m.slots, id)
-		m.mu.Unlock()
-		a.close()
-	}()
-	a.mu.Lock()
-	a.active = false
-	a.mu.Unlock()
-	if !a.device.Linked() {
+	d, err := Open(ctx, dir, string(binding))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if !d.Linked() {
 		return nil
 	}
-	c := a.device.client
+	c := d.client
 	c.EnableAutoReconnect = false
-	if err = c.ConnectContext(ctx); err != nil || !c.WaitForConnection(8*time.Second) {
+	if c.ConnectContext(ctx) != nil || !c.WaitForConnection(8*time.Second) {
 		return ErrOffline
 	}
 	return c.Logout(ctx)
@@ -446,6 +519,9 @@ func purgeDetached(dir string, now time.Time) error {
 	}
 	if err != nil {
 		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, "messages.db")); os.IsNotExist(err) {
+		return nil
 	}
 	db, err := messageDB(dir)
 	if err != nil {
