@@ -20,8 +20,8 @@ func (speechFixture) SpeechChoices(context.Context, string, string) (store.Choic
 	return store.ChoicePage{Items: []store.Choice{{ID: "src", Label: "chat", Chat: "hidden", SentAt: 1, DurationMS: 2, Revision: "r"}}}, nil
 }
 
-func (speechFixture) SpeechPending(store.Policy) (store.Jobs, error) {
-	return store.Jobs{Jobs: []store.Job{}}, nil
+func (speechFixture) SpeechPending(_ store.Policy, cursor string) (store.Jobs, error) {
+	return store.Jobs{Jobs: []store.Job{}, HasMore: cursor == "last-job"}, nil
 }
 
 func (speechFixture) SpeechInput(_ context.Context, _ store.Policy, ref store.Ref) ([]byte, error) {
@@ -101,6 +101,14 @@ func TestSeparateServiceTools(t *testing.T) {
 
 func checkSpeechOutcomes(t *testing.T, c *sdk.ClientSession) {
 	t.Helper()
+	page, err := c.CallTool(t.Context(), &sdk.CallToolParams{Name: "service_pending", Arguments: map[string]any{"cursor": "last-job"}})
+	if err != nil || page.IsError {
+		t.Fatal("cursor request", err)
+	}
+	encoded, _ := json.Marshal(page.StructuredContent)
+	if string(encoded) != `{"hasMore":true,"jobs":[]}` {
+		t.Fatal(string(encoded))
+	}
 	escaped := strings.Repeat("\x01", 65536)
 	for _, tc := range []struct{ name, id, text, want string }{
 		{"service_input", "gone", "", `{"status":"unavailable"}`},

@@ -32,7 +32,7 @@ func TestSpeechLifetime(t *testing.T) {
 	m := message("live", 2)
 	note(t, s, m, false)
 	before, _ := s.Head()
-	batch, err := s.Pending(p)
+	batch, err := s.Pending(p, "")
 	if err != nil || len(batch.Jobs) != 1 || batch.Jobs[0].DurationMS != 3000 {
 		t.Fatal(batch, err)
 	}
@@ -105,7 +105,7 @@ func TestSpeechPagesAndWithdrawal(t *testing.T) {
 	if err != nil || len(tail.Items) != 1 {
 		t.Fatal(tail, err)
 	}
-	b, err := s.Pending(Policy{Mode: "all", Since: connected.UnixMilli()})
+	b, err := s.Pending(Policy{Mode: "all", Since: connected.UnixMilli()}, "")
 	if err != nil || !b.HasMore || len(b.Jobs) != 25 {
 		t.Fatal(b, err)
 	}
@@ -129,7 +129,7 @@ func TestTranscriptFollowsSourceExpiry(t *testing.T) {
 	m := message("note", 1)
 	note(t, s, m, false)
 	p := Policy{Mode: "all", Since: connected.UnixMilli()}
-	b, err := s.Pending(p)
+	b, err := s.Pending(p, "")
 	if err != nil || len(b.Jobs) != 1 {
 		t.Fatal(b, err)
 	}
@@ -164,7 +164,7 @@ func TestManualSpeechOnlySelectedNote(t *testing.T) {
 	}
 	selected := page.Items[0]
 	p := Policy{Mode: "manual", SourceID: selected.ID, Revision: selected.Revision}
-	b, err := s.Pending(p)
+	b, err := s.Pending(p, "")
 	if err != nil || len(b.Jobs) != 1 || b.Jobs[0].SourceID != selected.ID {
 		t.Fatal(b, err)
 	}
@@ -181,7 +181,42 @@ func TestManualSpeechOnlySelectedNote(t *testing.T) {
 	if s.Finish(p, j.Ref, "completed", "wrong") == nil {
 		t.Fatal("changed terminal status")
 	}
-	if b, err = s.Pending(p); err != nil || len(b.Jobs) != 0 {
+	if b, err = s.Pending(p, ""); err != nil || len(b.Jobs) != 0 {
 		t.Fatal(b, err)
+	}
+}
+
+func TestPendingCursorSkipsBlockedJobs(t *testing.T) {
+	s := open(t, ":memory:", connected)
+	p := Policy{Mode: "selected", Rooms: []string{"group"}, Since: connected.UnixMilli()}
+	for i := range 51 {
+		note(t, s, message(fmt.Sprint(i), 1), false)
+	}
+	page := func(cursor string, n int, more bool) Jobs {
+		t.Helper()
+		b, err := s.Pending(p, cursor)
+		if err != nil || len(b.Jobs) != n || b.HasMore != more {
+			t.Fatal(len(b.Jobs), b.HasMore, err)
+		}
+		return b
+	}
+	first := page("", 25, true)
+	anchor := first.Jobs[24]
+	second := page(anchor.ID, 25, true)
+	last := page(second.Jobs[24].ID, 1, false)
+	if second.Jobs[0].ID == first.Jobs[0].ID || last.Jobs[0].ID == second.Jobs[24].ID {
+		t.Fatal("did not advance")
+	}
+	if err := s.Finish(p, anchor.Ref, "unavailable", ""); err != nil {
+		t.Fatal(err)
+	}
+	if page(anchor.ID, 25, true).Jobs[0].ID != second.Jobs[0].ID {
+		t.Fatal("finished cursor lost")
+	}
+	if err := s.Revoke("group", "24", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if page(anchor.ID, 25, true).Jobs[0].ID != first.Jobs[0].ID {
+		t.Fatal("lost cursor did not restart")
 	}
 }

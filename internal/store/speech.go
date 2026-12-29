@@ -138,9 +138,16 @@ func (p Policy) filter() (string, []any) {
 	return clause, args
 }
 
-func (s *Store) Pending(p Policy) (Jobs, error) {
+func (s *Store) Pending(p Policy, cursor string) (Jobs, error) {
 	out := Jobs{Jobs: []Job{}}
 	filter, args := p.filter()
+	// Resolve the cursor in the same snapshot and policy as the page. A
+	// finished job retains its position; a withdrawn one restarts the scan.
+	if cursor != "" {
+		filter += ` AND seq>COALESCE((SELECT seq` + notes + filter + ` AND job=?),0)`
+		args = append(args, args...)
+		args = append(args, cursor)
+	}
 	rows, err := s.db.Query(`SELECT job,revision,source,chat,sent/1000000,duration`+notes+` AND status=''`+filter+` ORDER BY seq LIMIT 26`, args...)
 	if err != nil {
 		return out, err

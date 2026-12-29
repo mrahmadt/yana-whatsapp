@@ -43,7 +43,7 @@ func TestVoiceNoteInput(t *testing.T) {
 		}
 	}
 	p := store.Policy{Mode: "all", Since: now.UnixMilli()}
-	jobs, err := s.Pending(p)
+	jobs, err := s.Pending(p, "")
 	if err != nil || len(jobs.Jobs) != 1 || jobs.Jobs[0].DurationMS != 5000 {
 		t.Fatal(jobs, err)
 	}

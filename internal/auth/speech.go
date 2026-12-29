@@ -75,12 +75,21 @@ func (s *Server) issueService(w http.ResponseWriter, c *client, q url.Values) {
 	var p store.Policy
 	var expires int64
 	picker := q.Get("action") == "pick"
+	if q.Get("action") != "activate" && (q.Has("policy") || q.Has("previous")) {
+		invalid(w)
+		return
+	}
 	switch q.Get("action") {
-	case "pick":
-		if q.Has("policy") || q.Has("previous") {
-			invalid(w)
+	case "cancel":
+		// Recovery when the host never received the activation response.
+		// The host serializes cancellation with new activations.
+		if _, err := s.db.Exec(`DELETE FROM oauth_services WHERE client=? AND picker=0`, c.id); err != nil {
+			unavailable(w)
 			return
 		}
+		reply(w, 200, object{"cancelled": true})
+		return
+	case "pick":
 		expires = time.Now().Unix() + 120
 	case "activate", "current":
 		var current string
@@ -92,10 +101,6 @@ func (s *Server) issueService(w http.ResponseWriter, c *client, q url.Values) {
 			return
 		}
 		if q.Get("action") == "current" {
-			if q.Has("policy") || q.Has("previous") {
-				invalid(w)
-				return
-			}
 			reply(w, 200, object{"generation": current})
 			return
 		}

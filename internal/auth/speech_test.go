@@ -138,3 +138,55 @@ func TestCurrentGenerationRecovery(t *testing.T) {
 	p.register()
 	p.call("/token", q.Encode(), 400)
 }
+
+func TestCancelLostWorker(t *testing.T) {
+	p := fixture(t)
+	q := url.Values{"resource": {base + "/mcp"}, "scope": {"speech.transcribe.v1"}, "grant_type": {"urn:yana:service"}}
+	call := func(action string) map[string]any {
+		t.Helper()
+		q.Set("action", action)
+		return data(p.call("/token", q.Encode(), 200))
+	}
+	activate := func() string {
+		t.Helper()
+		q.Set("account_token", p.exchange(p.code(p.open())))
+		q.Set("policy", `{"mode":"all","since":1}`)
+		q.Set("previous", "none")
+		r := call("activate")
+		q.Del("policy")
+		q.Del("previous")
+		return r["access_token"].(string)
+	}
+	other := activate()
+	p.register()
+	worker := activate()
+	picker := call("pick")["access_token"].(string)
+	proof := q.Get("account_token")
+	p.restart()
+	q.Set("action", "cancel")
+	for k, bad := range map[string]string{"account_token": worker, "scope": "yana.status.v1", "resource": base + "/other"} {
+		old := q.Get(k)
+		q.Set(k, bad)
+		p.call("/token", q.Encode(), 400)
+		q.Set(k, old)
+	}
+	if call("current")["generation"] == "none" {
+		t.Fatal("invalid cancel succeeded")
+	}
+	for range 2 {
+		if r := call("cancel"); len(r) != 1 || r["cancelled"] != true {
+			t.Fatal("cancel response")
+		}
+	}
+	if call("current")["generation"] != "none" {
+		t.Fatal("worker still current")
+	}
+	p.check(proof, p.id)
+	for key, want := range map[string]bool{worker: false, picker: true, other: true} {
+		r := httptest.NewRequest("POST", "/mcp", nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		if _, ok := p.s.Service(r); ok != want {
+			t.Fatal("cancel scope")
+		}
+	}
+}

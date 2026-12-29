@@ -13,7 +13,7 @@ import (
 
 type SpeechAccount interface {
 	SpeechChoices(context.Context, string, string) (store.ChoicePage, error)
-	SpeechPending(store.Policy) (store.Jobs, error)
+	SpeechPending(store.Policy, string) (store.Jobs, error)
 	SpeechInput(context.Context, store.Policy, store.Ref) ([]byte, error)
 	SpeechFinish(store.Policy, store.Ref, string, string) error
 }
@@ -45,8 +45,18 @@ func Services(next http.Handler, authenticate func(*http.Request) (auth.ServiceG
 		}
 		return g.account.SpeechChoices(ctx, in.Kind, in.Cursor)
 	})
-	serviceTool(worker, "service_pending", func(_ context.Context, g serviceAccess, _ struct{}) (any, error) {
-		return g.account.SpeechPending(g.Policy)
+	type pending struct {
+		Cursor *string `json:"cursor,omitempty"`
+	}
+	serviceTool(worker, "service_pending", func(_ context.Context, g serviceAccess, in pending) (any, error) {
+		var cursor string
+		if in.Cursor != nil {
+			cursor = *in.Cursor
+			if len(cursor) == 0 || len(cursor) > 512 {
+				return nil, invalid
+			}
+		}
+		return g.account.SpeechPending(g.Policy, cursor)
 	})
 	serviceTool(worker, "service_input", func(ctx context.Context, g serviceAccess, in store.Ref) (any, error) {
 		if !validRef(in) {

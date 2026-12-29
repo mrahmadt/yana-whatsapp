@@ -19,7 +19,7 @@ func (m *Manager) SpeechBaseline(id string, p store.Policy) (int64, error) {
 		return 0, err
 	}
 	if p.Mode == "manual" {
-		jobs, err := s.Pending(p)
+		jobs, err := s.Pending(p, "")
 		if err != nil || len(jobs.Jobs) != 1 {
 			return 0, ErrChanged
 		}
@@ -67,12 +67,12 @@ func (a *Account) SpeechChoices(ctx context.Context, kind, cursor string) (store
 	return page, nil
 }
 
-func (a *Account) SpeechPending(p store.Policy) (store.Jobs, error) {
+func (a *Account) SpeechPending(p store.Policy, cursor string) (store.Jobs, error) {
 	s, err := a.access(false)
 	if err != nil {
 		return store.Jobs{}, err
 	}
-	return s.Pending(p)
+	return s.Pending(p, cursor)
 }
 
 func (a *Account) SpeechFinish(p store.Policy, r store.Ref, status, text string) error {
