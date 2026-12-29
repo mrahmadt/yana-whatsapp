@@ -56,7 +56,8 @@ func New(db *sql.DB, origin string, accounts Accounts) (*Server, error) {
 	CREATE TABLE IF NOT EXISTS oauth_tokens(
 		hash BLOB PRIMARY KEY, client TEXT NOT NULL REFERENCES oauth_clients(id),
 		stopping INTEGER NOT NULL DEFAULT 0
-	);`)
+	);
+	CREATE TABLE IF NOT EXISTS oauth_monitors(hash BLOB PRIMARY KEY, source BLOB NOT NULL, expires INTEGER NOT NULL);`)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +155,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"pushed_authorization_request_endpoint": s.origin + "/par", "revocation_endpoint": s.origin + "/revoke",
 			"response_types_supported": []string{"code"}, "code_challenge_methods_supported": []string{"S256"},
 			"token_endpoint_auth_methods_supported": []string{"client_secret_basic"},
+			"grant_types_supported":                 []string{"authorization_code", statusExchange}, "scopes_supported": []string{statusScope},
 		})
 	case "POST /register":
 		s.register(w, r)
@@ -199,6 +201,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/par":
 			s.push(w, c, r.PostForm)
 		case "/token":
+			if r.PostForm.Get("grant_type") == statusExchange {
+				s.issueMonitor(w, c, r.PostForm)
+				return
+			}
 			s.exchange(w, c, r.PostForm)
 		case "/revoke":
 			s.revoke(w, r, c)
@@ -218,7 +224,8 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.NewDecoder(r.Body).Decode(&m) != nil || !slices.Equal(m.Redirect, []string{callback}) ||
 		m.Auth != "client_secret_basic" || !slices.Equal(m.Response, []string{"code"}) ||
-		!slices.Equal(m.Grants, []string{"authorization_code", "refresh_token"}) {
+		(!slices.Equal(m.Grants, []string{"authorization_code", "refresh_token"}) &&
+			!slices.Equal(m.Grants, []string{"authorization_code", "refresh_token", statusExchange})) {
 		reject(w, 400, "invalid_client_metadata")
 		return
 	}
@@ -284,6 +291,10 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, c *client) {
 		return
 	}
 	hash := digest(token)
+	if _, err := s.db.Exec(`DELETE FROM oauth_monitors WHERE (hash=? OR source=?) AND source IN (SELECT hash FROM oauth_tokens WHERE client=?)`, hash, hash, c.id); err != nil {
+		unavailable(w)
+		return
+	}
 	var others int
 	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM oauth_tokens WHERE client=? AND hash<>?)
 		FROM oauth_tokens WHERE client=? AND hash=?`, c.id, hash, c.id, hash).Scan(&others)

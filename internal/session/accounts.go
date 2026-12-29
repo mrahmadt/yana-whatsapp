@@ -263,6 +263,30 @@ func (m *Manager) Activate(id string) error {
 	return nil
 }
 
+// Status can report a lost login even when Lookup denies tool access.
+func (m *Manager) ConnectionState(id string) string {
+	m.mu.Lock()
+	a := m.slots[id]
+	m.mu.Unlock()
+	if a == nil {
+		return "unknown"
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case a.closed || a.stopped:
+		return "unknown"
+	case a.loggedOut:
+		return "reconnect"
+	case !a.active:
+		return "unknown"
+	case a.online:
+		return "connected"
+	default:
+		return "disconnected"
+	}
+}
+
 func (m *Manager) Lookup(id string) *Account {
 	m.mu.Lock()
 	a := m.slots[id]

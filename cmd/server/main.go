@@ -57,7 +57,7 @@ func open(ctx context.Context, root string) (*app, error) {
 		}
 		return nil
 	})
-	return &app{grants, tools, db, accounts}, nil
+	return &app{grants, mcp.Monitor(tools, grants.Monitor, accounts.ConnectionState), db, accounts}, nil
 }
 
 func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {

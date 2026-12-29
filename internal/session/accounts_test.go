@@ -23,6 +23,26 @@ func simulated(t *testing.T, m *Manager, id, phone string) *Account {
 	return a
 }
 
+func TestMonitorConnectionState(t *testing.T) {
+	m := NewManager(t.TempDir())
+	defer m.Close()
+	a := simulated(t, m, "first", "123")
+	simulated(t, m, "second", "456")
+	for _, id := range []string{"first", "second"} {
+		if err := m.Activate(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.observe(&events.Disconnected{})
+	if m.ConnectionState("first") != "disconnected" || m.ConnectionState("second") != "connected" {
+		t.Fatal("temporary offline state")
+	}
+	a.observe(&events.LoggedOut{})
+	if m.ConnectionState("first") != "reconnect" || m.Lookup("first") != nil || m.ConnectionState("second") != "connected" {
+		t.Fatal("sign-in state")
+	}
+}
+
 func TestAccountsStayPrivateUntilGranted(t *testing.T) {
 	root := t.TempDir()
 	m := NewManager(root)
