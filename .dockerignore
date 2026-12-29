@@ -7,4 +7,8 @@
 !internal/**/*.go
 !media/
 !media/prepare.c
+!LICENSE
+!NOTICE
+!README.md
+!THIRD_PARTY_NOTICES.txt
 **/*_test.go

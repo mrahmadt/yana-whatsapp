@@ -1,0 +1,23 @@
+Yana WhatsApp connector
+Copyright 2026 Yana WhatsApp connector contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+The connector is provided without warranty. See LICENSE for the GNU General
+Public License, version 3. This notice applies to the connector's original
+code. Third-party rights and notices remain in effect.
+
+The Go executable incorporates go.mau.fi/libsignal (GPLv3), WhatsMeow and
+go.mau.fi/util (MPL 2.0), and other dependencies. THIRD_PARTY_NOTICES.txt
+contains Go license materials, including the MCP Go SDK's MIT and Apache
+terms. Covered MPL source remains available under the MPL. See the matching
+source bundle accompanying a binary distribution for the module sources.
+
+The prepare-audio helper statically links GNU libc. The LGPL 2.1 text is at
+/usr/share/common-licenses/LGPL-2.1 in the image. You may modify the helper
+and relink it with a modified library, and reverse engineer it to debug
+those changes. See README.md for the relink command and media/prepare.c
+for the helper source.
+
+The image also contains Debian packages, including FFmpeg (GPL version 2
+or later in the default Debian build). See /usr/share/doc/<package>/copyright
+and /usr/share/common-licenses/ in the image for their respective terms.

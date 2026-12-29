@@ -16,5 +16,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && install -d -o 10001 -g 10001 -m 0700 /data
 COPY --from=build /server /usr/local/bin/connector
 COPY --from=build /prepare-audio /usr/local/bin/prepare-audio
+LABEL org.opencontainers.image.licenses="GPL-3.0-only"
+COPY LICENSE NOTICE README.md THIRD_PARTY_NOTICES.txt /usr/share/doc/yana-whatsapp/
+COPY media/prepare.c /usr/share/doc/yana-whatsapp/media/
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/connector"]
