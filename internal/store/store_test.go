@@ -48,6 +48,27 @@ func TestEmptyPageIsAList(t *testing.T) {
 	}
 }
 
+func TestEventsSkipDisappearingMessagesBeforeExpiry(t *testing.T) {
+	s := open(t, ":memory:", connected)
+	now := connected.Add(time.Minute)
+	temporary := message("temporary", 2)
+	temporary.Expires = now.Add(time.Hour)
+	put(t, s, temporary, now)
+	search(t, s, "coffee", now, "temporary")
+	for _, chat := range []string{"", "group"} {
+		batch, err := s.After(0, connected, now, chat, 1)
+		if err != nil || len(batch.Items) != 0 || batch.More || batch.End == 0 {
+			t.Fatalf("expected an empty checkpoint for %q: %+v, %v", chat, batch, err)
+		}
+	}
+	put(t, s, message("permanent", 3), now)
+	batch, err := s.After(0, connected, now, "", 1)
+	if err != nil || len(batch.Items) != 1 || batch.Items[0].ID != "permanent" || batch.More {
+		t.Fatalf("unexpected replay: %+v, %v", batch, err)
+	}
+	search(t, s, "coffee", temporary.Expires, "permanent")
+}
+
 func TestReplayInCollectionOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "account.db")
 	s := open(t, path, connected)

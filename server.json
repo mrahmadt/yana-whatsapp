@@ -6,7 +6,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/mrahmadt/yana-whatsapp@sha256:e59c72962c2f886011312cc21181368c3e0c38e0639c7c4866e43e7d6ee46e08",
+      "identifier": "ghcr.io/mrahmadt/yana-whatsapp@sha256:f5682fb1d64109ca30185cfac01ff565fd1890f3172db64aa1b1550de4fbb87d",
       "transport": {
         "type": "streamable-http",
         "url": "http://127.0.0.1:8080/mcp"

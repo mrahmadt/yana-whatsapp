@@ -329,7 +329,9 @@ func (s *Store) After(seq int64, start, now time.Time, chat string, limit int) (
 	if seq == batch.End {
 		return batch, nil
 	}
-	items, err := s.deliveries(now, limit+1, 0, `AND seq>? AND seq<=? AND sent>=? AND own=0 AND (?='' OR chat=?) ORDER BY seq`, seq, batch.End, timestamp(start), chat, chat)
+	// Automatic delivery can outlive a disappearing message. Exclude it even
+	// while it is still readable, before applying the page limit.
+	items, err := s.deliveries(now, limit+1, 0, `AND seq>? AND seq<=? AND sent>=? AND own=0 AND expires=0 AND (?='' OR chat=?) ORDER BY seq`, seq, batch.End, timestamp(start), chat, chat)
 	if err != nil {
 		return Batch{}, err
 	}

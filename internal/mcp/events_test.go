@@ -102,11 +102,10 @@ func TestEventExcerpt(t *testing.T) {
 		t.Fatal("unbounded invalid text")
 	}
 	text := "a" + strings.Repeat("ع", 1600)
-	expiry := time.Now().UTC()
-	event := occurrence(store.Delivery{Message: store.Message{Text: text, Expires: expiry}})
+	event := occurrence(store.Delivery{Message: store.Message{Text: text}})
 	data := event["data"].(object)
-	if data["text"] != "a"+strings.Repeat("ع", 1499) || data["expires"] != expiry.Format(time.RFC3339Nano) || data["truncated"] != true {
-		t.Fatal("invalid excerpt or missing expiry")
+	if data["text"] != "a"+strings.Repeat("ع", 1499) || data["truncated"] != true {
+		t.Fatal("invalid excerpt")
 	}
 }
 

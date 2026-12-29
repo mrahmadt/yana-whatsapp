@@ -94,9 +94,6 @@ func resume(g grant, params *eventParams) (position, bool, error) {
 
 func occurrence(item store.Delivery) object {
 	data := object{"chat": item.Chat, "id": item.ID, "sender": item.Sender, "text": item.Text, "untrusted_data": true}
-	if !item.Expires.IsZero() {
-		data["expires"] = item.Expires.UTC().Format(time.RFC3339Nano)
-	}
 	if item.Attachment != "" {
 		data["attachment"] = item.Attachment
 	}
