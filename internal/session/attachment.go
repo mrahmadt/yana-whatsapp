@@ -91,15 +91,23 @@ func (tr mediaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func (a *Account) Attachment(ctx context.Context, chat, id string) (mime string, data []byte, err error) {
-	return a.attachment(ctx, chat, id, func(ctx context.Context, d store.Download) ([]byte, error) {
-		// WhatsApp's encrypted file adds block padding and a 10-byte MAC.
-		wireSize := int64(d.Length/16+1)*16 + 10
-		ctx = context.WithValue(ctx, mediaLimit{}, wireSize)
-		return a.device.client.DownloadMediaWithPath(ctx, d.Path, d.EncryptedHash, d.Hash, d.Key, attachmentTypes[d.Kind], "", false)
-	})
+	return a.attachment(ctx, chat, id, a.fetch)
+}
+
+func (a *Account) fetch(ctx context.Context, d store.Download) ([]byte, error) {
+	// WhatsApp's encrypted file adds block padding and a 10-byte MAC.
+	wireSize := int64(d.Length/16+1)*16 + 10
+	ctx = context.WithValue(ctx, mediaLimit{}, wireSize)
+	return a.device.client.DownloadMediaWithPath(ctx, d.Path, d.EncryptedHash, d.Hash, d.Key, attachmentTypes[d.Kind], "", false)
 }
 
 func (a *Account) attachment(ctx context.Context, chat, id string, fetch func(context.Context, store.Download) ([]byte, error)) (string, []byte, error) {
+	return a.loadAttachment(ctx, chat, id, fetch, false)
+}
+
+type mediaFetch func(context.Context, store.Download) ([]byte, error)
+
+func (a *Account) loadAttachment(ctx context.Context, chat, id string, fetch mediaFetch, speech bool) (string, []byte, error) {
 	select {
 	case attachmentSlots <- struct{}{}:
 		defer func() { <-attachmentSlots }()
@@ -119,6 +127,11 @@ func (a *Account) attachment(ctx context.Context, chat, id string, fetch func(co
 		return "", nil, errAttachment
 	}
 	mime := attachmentMIME(d.Kind, data)
+	// The speech converter performs its own Ogg/MP4 checks. Never expose
+	// this relaxed sniffing path to ordinary attachment calls.
+	if speech && d.Kind == "audio" && len(data) >= 12 && string(data[4:8]) == "ftyp" {
+		mime = "audio/mp4"
+	}
 	if mime == "" || ctx.Err() != nil {
 		return "", nil, errAttachment
 	}

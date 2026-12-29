@@ -179,6 +179,11 @@ func collect(ctx context.Context, client *wa.Client, s *store.Store, e *events.M
 	case body.AudioMessage != nil:
 		metadata = body.AudioMessage.GetContextInfo()
 		download = downloadInfo("audio", body.AudioMessage)
+		if body.AudioMessage.GetPTT() {
+			download.DurationMS = int64(body.AudioMessage.GetSeconds()) * 1000
+			// ParseWebMessage marks synced messages with the original web envelope.
+			download.History = e.SourceWebMsg != nil
+		}
 	case body.StickerMessage != nil:
 		metadata = body.StickerMessage.GetContextInfo()
 		download = downloadInfo("sticker", body.StickerMessage)

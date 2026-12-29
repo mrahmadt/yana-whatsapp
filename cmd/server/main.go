@@ -57,6 +57,12 @@ func open(ctx context.Context, root string) (*app, error) {
 		}
 		return nil
 	})
+	tools = mcp.Services(tools, grants.Service, func(id string) mcp.SpeechAccount {
+		if a := accounts.Lookup(id); a != nil {
+			return a
+		}
+		return nil
+	})
 	return &app{grants, mcp.Monitor(tools, grants.Monitor, accounts.ConnectionState), db, accounts}, nil
 }
 

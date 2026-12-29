@@ -34,11 +34,14 @@ type Message struct {
 	Chat, ID, Sender, Text string
 	Sent, Edited, Expires  time.Time
 	Own                    bool
+	Transcript             string `json:"transcript,omitempty"`
 	Attachment             string `json:"attachment,omitempty"`
 }
 
 // Download stays separate from Message so pages never load keys or signed paths.
 type Download struct {
+	DurationMS               int64  `json:"-"`
+	History                  bool   `json:"-"`
 	Kind, Path               string `json:"-"`
 	Length                   uint64 `json:"-"`
 	Key, Hash, EncryptedHash []byte `json:"-"`
@@ -51,7 +54,7 @@ CREATE TABLE IF NOT EXISTS attachments (
 );
 CREATE TRIGGER IF NOT EXISTS forget_attachment AFTER DELETE ON messages BEGIN
  DELETE FROM attachments WHERE seq=old.seq;
-END;`
+END;` + speechSchema
 
 const schema = `
 CREATE TABLE IF NOT EXISTS account (
@@ -169,6 +172,9 @@ func (s *Store) put(m Message, d *Download, now time.Time) error {
 	} else if err == nil {
 		_, err = tx.Exec(`INSERT INTO attachments(seq,kind,path,size,media_key,hash,encrypted_hash)
  VALUES(?,?,?,?,?,?,?)`, seq, m.Attachment, d.Path, d.Length, d.Key, d.Hash, d.EncryptedHash)
+		if err == nil && m.Attachment == "audio" && d.DurationMS > 0 && d.DurationMS <= 300000 && m.Expires.IsZero() {
+			_, err = tx.Exec(`INSERT INTO voice_notes(seq,source,revision,job,duration,history) VALUES(?,hex(randomblob(16)),hex(randomblob(16)),hex(randomblob(16)),?,?)`, seq, d.DurationMS, d.History)
+		}
 	}
 	if err != nil {
 		return err
@@ -288,7 +294,7 @@ func (s *Store) Incoming(start, now time.Time, limit int) ([]Message, error) {
 }
 
 func (s *Store) list(now time.Time, limit, offset int, filter string, args ...any) ([]Message, error) {
-	items, err := s.deliveries(now, limit, offset, filter, args...)
+	items, err := s.deliveries(true, now, limit, offset, filter, args...)
 	result := make([]Message, len(items))
 	for i, item := range items {
 		result[i] = item.Message
@@ -331,7 +337,7 @@ func (s *Store) After(seq int64, start, now time.Time, chat string, limit int) (
 	}
 	// Automatic delivery can outlive a disappearing message. Exclude it even
 	// while it is still readable, before applying the page limit.
-	items, err := s.deliveries(now, limit+1, 0, `AND seq>? AND seq<=? AND sent>=? AND own=0 AND expires=0 AND (?='' OR chat=?) ORDER BY seq`, seq, batch.End, timestamp(start), chat, chat)
+	items, err := s.deliveries(false, now, limit+1, 0, `AND seq>? AND seq<=? AND sent>=? AND own=0 AND expires=0 AND (?='' OR chat=?) ORDER BY seq`, seq, batch.End, timestamp(start), chat, chat)
 	if err != nil {
 		return Batch{}, err
 	}
@@ -344,12 +350,16 @@ func (s *Store) After(seq int64, start, now time.Time, chat string, limit int) (
 	return batch, nil
 }
 
-func (s *Store) deliveries(now time.Time, limit, offset int, filter string, args ...any) ([]Delivery, error) {
+func (s *Store) deliveries(read bool, now time.Time, limit, offset int, filter string, args ...any) ([]Delivery, error) {
 	if limit <= 0 || now.IsZero() {
 		return nil, errors.New("invalid result limit or observation time")
 	}
 	params := append([]any{timestamp(now)}, args...)
-	rows, err := s.db.Query(`SELECT seq,chat,id,sender,sent,edited,expires,own,body,
+	transcript := "''"
+	if read {
+		transcript = `COALESCE((SELECT transcript FROM voice_notes WHERE seq=messages.seq),'')`
+	}
+	rows, err := s.db.Query(`SELECT `+transcript+`,seq,chat,id,sender,sent,edited,expires,own,body,
  COALESCE((SELECT kind FROM attachments WHERE seq=messages.seq),'')
  FROM messages WHERE (expires=0 OR expires>?) `+filter+` LIMIT ? OFFSET ?`, append(params, limit, offset)...)
 	if err != nil {
@@ -360,7 +370,7 @@ func (s *Store) deliveries(now time.Time, limit, offset int, filter string, args
 	for rows.Next() {
 		var m Delivery
 		var sent, edited, expires int64
-		if err = rows.Scan(&m.Seq, &m.Chat, &m.ID, &m.Sender, &sent, &edited, &expires, &m.Own, &m.Text, &m.Attachment); err != nil {
+		if err = rows.Scan(&m.Transcript, &m.Seq, &m.Chat, &m.ID, &m.Sender, &sent, &edited, &expires, &m.Own, &m.Text, &m.Attachment); err != nil {
 			return nil, err
 		}
 		m.Sent = time.Unix(0, sent).UTC()
