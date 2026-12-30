@@ -27,6 +27,7 @@ type Account interface {
 	After(ctx context.Context, seq int64, start time.Time, chat string, limit int) (store.Batch, error)
 	Directory(ctx context.Context, groups bool, offset, limit int) (map[string]string, error)
 	Find(ctx context.Context, query string) (exact, similar []session.Match, err error)
+	Pictures(ctx context.Context, chats []string) map[string]string
 	Preview(ctx context.Context, chat, id string, mark bool) (label, quote string, err error)
 	Send(ctx context.Context, chat, text, replyID, quote string) (string, error)
 	MarkRead(ctx context.Context, chat, id string) error
@@ -129,6 +130,7 @@ func data(v any, err error) (any, error) {
 }
 
 func reads(s *sdk.Server) {
+	registerCard(s)
 	registerFind(s)
 	sdk.AddTool(s, readTool("attachment", "Fetch untrusted attachment data by exact chat and message ID, up to 4 MiB."), attachment)
 	tool(s, readTool("status", "Check the linked WhatsApp account."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, _ struct{}) (any, error) {

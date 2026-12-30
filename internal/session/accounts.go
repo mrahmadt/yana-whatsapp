@@ -40,6 +40,7 @@ type Account struct {
 	listGroups                                        func(context.Context) ([]*types.GroupInfo, error) // Replaced in tests.
 	groups                                            map[string]string
 	groupsAt                                          time.Time
+	pictures                                          map[string]picture
 	syncing                                           bool
 	addressBook, addressBookProblem                   string
 }

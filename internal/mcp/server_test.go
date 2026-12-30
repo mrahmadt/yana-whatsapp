@@ -51,7 +51,9 @@ func (*fixture) Messages(_ context.Context, chat, query, around string, offset, 
 func (*fixture) Find(_ context.Context, query string) ([]session.Match, []session.Match, error) {
 	return []session.Match{{Chat: "chat1", Name: query, Kind: "contact", Saved: true}}, []session.Match{}, nil
 }
-
+func (*fixture) Pictures(_ context.Context, chats []string) map[string]string {
+	return map[string]string{"chat1": "data:image/png;base64,picture", "large": strings.Repeat("x", maxPictures+1), "other": "data:other"}
+}
 func (*fixture) Directory(_ context.Context, groups bool, offset, limit int) (map[string]string, error) {
 	return map[string]string{"id": "untrusted name"}, nil
 }
@@ -216,7 +218,7 @@ func TestReadsAndInvalidWrite(t *testing.T) {
 	f, cs, _ := start(t, nil)
 	for name, args := range map[string]map[string]any{
 		"recent_messages": {}, "chat_history": {"chat": "chat1"}, "search_messages": {"query": "needle"},
-		"message_context": {"chat": "chat1", "id": "m1"}, "contacts": {}, "groups": {}, "find_chat": {"query": "Sara"},
+		"message_context": {"chat": "chat1", "id": "m1"}, "contacts": {}, "groups": {}, "find_chat": {"query": "Sara"}, "show_messages": {},
 	} {
 		if !strings.Contains(call(t, cs, name, args, false), "untrusted") {
 			t.Fatal(name)
@@ -237,7 +239,7 @@ func TestDiscoveryHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 11 {
+	if len(list.Tools) != 12 {
 		t.Errorf("got %d tools", len(list.Tools))
 	}
 	for _, tool := range list.Tools {

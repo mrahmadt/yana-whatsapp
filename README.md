@@ -20,6 +20,43 @@ Each linked account has its own directory with its messages and device keys.
 - After a restriction the connector never reconnects by itself. The owner can
   reconnect when it has ended.
 
+## Names
+
+- A name from the owner's address book is shown as it is saved there.
+- A name with "~" in front is the one that the person chose for themselves.
+  Anyone can choose any name, so it does not prove who the person is.
+- Without a name, the phone number is shown when WhatsApp gives it.
+
+`status` says whether the address book has arrived (`address_book`: `synced`,
+`pending` or `failed`, with the kind of failure in `address_book_problem`).
+The connector asks for it after each connection, and once more five minutes
+after a failure.
+
+## Tools
+
+- Reading: `status`, `contacts`, `groups`, `recent_messages`, `chat_history`,
+  `search_messages`, `message_context` and `attachment`.
+- `find_chat` finds a person or group by name or phone number. It lists exact
+  matches apart from similar ones.
+- `show_messages` shows messages to the person as a card (an MCP Apps view).
+  Hosts without views get the same messages as text. The card's page loads
+  nothing from the network.
+- `send_text` sends a text. Its `to` must be the name that the tools show for
+  the chat, or the phone number when there is no name. Otherwise nothing is
+  sent. The host's approval so shows who gets the text.
+- `mark_read` sends a read receipt.
+
+## What is contacted
+
+Only WhatsApp: its message service (`web.whatsapp.com`), and its media servers
+(`*.whatsapp.net`) for attachments, voice notes and profile pictures.
+
+- The list of joined groups is asked for when it is needed, and then kept in
+  memory for ten minutes.
+- A card looks up at most ten small profile pictures. They are kept in memory
+  for a day and are never written to disk. Only the card gets them, not the
+  assistant.
+
 ## License
 
 Copyright 2026 Yana WhatsApp connector contributors.

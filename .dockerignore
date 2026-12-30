@@ -5,6 +5,7 @@
 !cmd/**/*.go
 !internal/
 !internal/**/*.go
+!internal/mcp/card.html
 !media/
 !media/prepare.c
 !LICENSE

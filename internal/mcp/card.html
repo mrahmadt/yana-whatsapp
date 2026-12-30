@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>WhatsApp</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --panel: var(--color-background-primary, light-dark(#fff, #1a2129));
+  --incoming: var(--color-background-secondary, light-dark(#edf1f4, #252e38));
+  --own: var(--color-background-info, light-dark(#d6e6f0, #1f3d55));
+  --avatar: var(--color-background-tertiary, light-dark(#d9e1e7, #33404d));
+  --ink: var(--color-text-primary, light-dark(#15324c, #f4f6f8));
+  --muted: var(--color-text-secondary, light-dark(#4b6076, #b3bfca));
+  --line: var(--color-border-primary, light-dark(#d9e1e7, #33404d));
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--panel); color: var(--ink); font: 400 1rem/1.5 var(--font-sans, system-ui, sans-serif) }
+section + section { margin-block-start: 1rem; padding-block-start: 1rem; border-block-start: 1px solid var(--line) }
+header { display: flex; align-items: center; gap: .5rem; margin-block-end: .5rem }
+h2 { margin: 0; font-size: 1rem; font-weight: 600; min-inline-size: 0; overflow-wrap: anywhere }
+.phone { color: var(--muted); font-size: .875rem; white-space: nowrap }
+.avatar { flex: none; inline-size: 2rem; block-size: 2rem; border-radius: 50%; background: var(--avatar); display: grid; place-items: center; overflow: hidden; font-size: .75rem; font-weight: 600 }
+.avatar img { inline-size: 100%; block-size: 100%; object-fit: cover }
+.day, .sender, .label, time { color: var(--muted); font-size: .75rem }
+.day { margin: .75rem 0 .5rem; text-align: center }
+.sender { margin-block-start: .5rem; padding-inline-start: .75rem; font-weight: 600 }
+.bubble { inline-size: fit-content; max-inline-size: 85%; margin-block-start: .25rem; padding: .5rem .75rem; border-radius: 1.125rem; border-end-start-radius: .25rem; background: var(--incoming); display: flex; flex-wrap: wrap; align-items: last baseline; justify-content: flex-end; column-gap: .5rem }
+.own { margin-inline-start: auto; border-end-start-radius: 1.125rem; border-end-end-radius: .25rem; background: var(--own) }
+.label { flex: 1 1 auto }
+.captioned .label { flex-basis: 100% }
+.text { flex: 1 1 auto; min-inline-size: 0; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: start }
+.empty { margin: 0; color: var(--muted) }
+.hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%) }
+</style>
+</head>
+<body>
+<main></main>
+<script>
+'use strict';
+const WORDS = {
+  en: { voice: 'Voice note', audio: 'Audio', image: 'Photo', video: 'Video', document: 'Document', sticker: 'Sticker', you: 'You', person: 'Unknown contact', group: 'Group', none: 'No messages to show.' },
+  ar: { voice: 'رسالة صوتية', audio: 'مقطع صوتي', image: 'صورة', video: 'فيديو', document: 'مستند', sticker: 'ملصق', you: 'أنت', person: 'جهة اتصال غير معروفة', group: 'مجموعة', none: 'لا توجد رسائل لعرضها.' },
+  es: { voice: 'Nota de voz', audio: 'Audio', image: 'Foto', video: 'Vídeo', document: 'Documento', sticker: 'Sticker', you: 'Tú', person: 'Contacto desconocido', group: 'Grupo', none: 'No hay mensajes para mostrar.' },
+};
+const root = document.documentElement;
+const host = {};
+let result;
+
+// Names and messages come from other people: they are only ever set as text.
+function add(parent, tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  parent.append(element);
+  return element;
+}
+
+function initials(name, phone) {
+  const words = (name || '').split(/\s+/).map((word) => word.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
+  if (!words.length) return (phone || '?').slice(-2);
+  const first = [...words[0]];
+  // Arabic letters would join into something else.
+  if (/\p{Script=Arabic}/u.test(first[0])) return first[0];
+  return (words[1] ? first[0] + [...words[1]][0] : first.slice(0, 2).join('')).toUpperCase();
+}
+
+function draw() {
+  const locale = new Intl.Locale(host.locale || navigator.language || 'en');
+  const language = WORDS[locale.language] ? locale.language : 'en';
+  const words = WORDS[language];
+  root.lang = language;
+  root.dir = language === 'ar' ? 'rtl' : 'ltr';
+  if (!result) return;
+  const main = document.querySelector('main');
+  main.replaceChildren();
+  const messages = result.structuredContent?.untrusted_data ?? [];
+  if (!messages.length) return void add(main, 'p', 'empty', words.none);
+
+  // Arabic has the digits 1 2 3 and the Gregorian calendar, as in Yana.
+  const region = language !== locale.language ? 'en' : language === 'ar' ? new Intl.Locale(locale, { numberingSystem: 'latn', calendar: 'gregory' }) : locale;
+  const zone = { timeZone: host.timeZone };
+  const clock = new Intl.DateTimeFormat(region, { hour: 'numeric', minute: '2-digit', ...zone });
+  const year = new Intl.DateTimeFormat('en', { year: 'numeric', ...zone });
+  const now = new Date();
+  const dayOf = (date) => new Intl.DateTimeFormat(region, { weekday: 'short', day: 'numeric', month: 'short', ...(year.format(date) !== year.format(now) && { year: 'numeric' }), ...zone }).format(date);
+  const days = messages.some(({ Sent }) => dayOf(new Date(Sent)) !== dayOf(now));
+
+  // The newest message comes first, so the first chat is the newest one.
+  const chats = Map.groupBy(messages, ({ Chat }) => Chat);
+  for (const [id, newestFirst] of chats) {
+    const group = id.endsWith('@g.us');
+    const { chat_name: name, chat_phone: phone } = newestFirst[0];
+    const section = add(main, 'section');
+    const header = add(section, 'header');
+    const avatar = add(header, 'span', 'avatar');
+    avatar.ariaHidden = 'true';
+    const picture = result._meta?.pictures?.[id];
+    if (typeof picture === 'string' && picture.startsWith('data:image/')) add(avatar, 'img').src = picture;
+    else avatar.textContent = initials(name, phone);
+    add(header, 'h2').append(isolated(name || phone || (group ? words.group : words.person), !name && phone));
+    if (name && phone) add(header, 'span', 'phone', phone).dir = 'ltr';
+
+    let day, sender;
+    for (const message of newestFirst.toReversed()) {
+      const sent = new Date(message.Sent);
+      if (days && dayOf(sent) !== day) {
+        day = dayOf(sent);
+        sender = undefined;
+        add(section, 'div', 'day', day);
+      }
+      if (group && !message.Own && message.Sender !== sender)
+        add(section, 'div', 'sender').append(isolated(message.sender_name || message.sender_phone || words.person, !message.sender_name && message.sender_phone));
+      sender = message.Own ? undefined : message.Sender;
+
+      const bubble = add(section, 'div', message.Own ? 'bubble own' : 'bubble');
+      if (message.Own) add(bubble, 'span', 'hidden', words.you);
+      const text = [message.Text, message.transcript].filter(Boolean).join('\n');
+      if (message.attachment) {
+        const seconds = Math.round((message.duration_ms || 0) / 1000);
+        const label = seconds
+          ? `${words.voice} · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+          : words[message.attachment] || words.document;
+        add(bubble, 'span', 'label', label);
+        if (text) bubble.classList.add('captioned');
+      }
+      if (text) add(bubble, 'span', 'text', text).dir = 'auto';
+      add(bubble, 'time', '', clock.format(sent)).dateTime = message.Sent;
+    }
+  }
+}
+
+function isolated(text, number) {
+  const element = document.createElement('bdi');
+  element.textContent = text;
+  if (number) element.dir = 'ltr';
+  return element;
+}
+
+function surroundings(changed) {
+  Object.assign(host, changed);
+  if (host.theme) root.style.colorScheme = host.theme;
+  for (const [name, value] of Object.entries(changed?.styles?.variables ?? {}))
+    if (name.startsWith('--') && value) root.style.setProperty(name, value);
+  draw();
+}
+
+// The part of the MCP Apps protocol that this card needs: JSON-RPC messages to and from the page around it.
+const send = (message) => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+let height;
+const measure = () => {
+  const box = root.getBoundingClientRect();
+  if (Math.ceil(box.height) === height) return;
+  height = Math.ceil(box.height);
+  send({ method: 'ui/notifications/size-changed', params: { width: Math.ceil(box.width), height } });
+};
+addEventListener('message', ({ source, data }) => {
+  if (source !== parent || data?.jsonrpc !== '2.0') return;
+  if (data.id === 1 && data.result) {
+    surroundings(data.result.hostContext);
+    send({ method: 'ui/notifications/initialized' });
+    new ResizeObserver(measure).observe(root);
+  } else if (data.method === 'ui/notifications/tool-result') {
+    result = data.params;
+    draw();
+  } else if (data.method === 'ui/notifications/host-context-changed') {
+    surroundings(data.params);
+  } else if (data.method && data.id !== undefined) {
+    send({ id: data.id, result: {} }); // A ping, or the end of the card.
+  }
+  // The tool's input is not needed: the result says it all.
+});
+send({ id: 1, method: 'ui/initialize', params: { protocolVersion: '2026-01-26', appInfo: { name: 'yana-whatsapp', version: '1' }, appCapabilities: {} } });
+</script>
+</body>
+</html>
