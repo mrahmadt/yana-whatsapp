@@ -129,11 +129,8 @@ func data(v any, err error) (any, error) {
 	return map[string]any{"untrusted_data": v}, nil
 }
 
-// What the tools that only the assistant sees say. Spaces turn a number around beside Arabic or Hebrew text.
-const (
-	forYou = " For your own use: when the person asks to see messages, use show_messages."
-	phones = " Write phone numbers exactly as given here, without spaces."
-)
+// What the tools that only the assistant sees say.
+const forYou = " For your own use: when the person asks to see messages, use show_messages."
 
 func reads(s *sdk.Server) {
 	registerCard(s)
@@ -142,7 +139,7 @@ func reads(s *sdk.Server) {
 	tool(s, readTool("status", "Check the linked WhatsApp account."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, _ struct{}) (any, error) {
 		return data(g.account.Status(), nil)
 	})
-	tool(s, readTool("recent_messages", "List recent messages across chats."+forYou+phones), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
+	tool(s, readTool("recent_messages", "List recent messages across chats."+forYou), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
 		if !p.valid() {
 			return nil, invalid
 		}
@@ -152,7 +149,7 @@ func reads(s *sdk.Server) {
 		page
 		Chat string `json:"chat"`
 	}
-	tool(s, readTool("chat_history", "List messages in one chat by exact chat ID."+forYou+phones), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in history) (any, error) {
+	tool(s, readTool("chat_history", "List messages in one chat by exact chat ID."+forYou), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in history) (any, error) {
 		if !in.valid() || !identifier(in.Chat) {
 			return nil, invalid
 		}
@@ -163,7 +160,7 @@ func reads(s *sdk.Server) {
 		Chat  string `json:"chat,omitempty"`
 		Query string `json:"query"`
 	}
-	tool(s, readTool("search_messages", "Search messages, optionally in one chat."+forYou+phones), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in search) (any, error) {
+	tool(s, readTool("search_messages", "Search messages, optionally in one chat."+forYou), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in search) (any, error) {
 		if !in.valid() || (in.Chat != "" && !identifier(in.Chat)) || strings.TrimSpace(in.Query) == "" || len(in.Query) > 512 {
 			return nil, invalid
 		}
@@ -180,7 +177,7 @@ func reads(s *sdk.Server) {
 		return data(g.account.Messages(ctx, in.Chat, "", in.ID, in.Offset, in.Limit))
 	})
 	for _, name := range []string{"contacts", "groups"} {
-		tool(s, readTool(name, "List WhatsApp "+name+" by ID and display name."+phones), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
+		tool(s, readTool(name, "List WhatsApp "+name+" by ID and display name."), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
 			if !p.valid() {
 				return nil, invalid
 			}

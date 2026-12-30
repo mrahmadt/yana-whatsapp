@@ -18,7 +18,7 @@ func registerFind(s *sdk.Server) {
 	type find struct {
 		Query string `json:"query" jsonschema:"A name or a phone number"`
 	}
-	tool(s, readTool("find_chat", findHelp+"\n-"+phones), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in find) (any, error) {
+	tool(s, readTool("find_chat", findHelp), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in find) (any, error) {
 		if strings.TrimSpace(in.Query) == "" || len(in.Query) > 256 {
 			return nil, invalid
 		}
