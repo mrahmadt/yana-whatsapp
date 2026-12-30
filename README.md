@@ -1,7 +1,22 @@
 # Yana WhatsApp connector
 
-This standalone connector links WhatsApp accounts through a private MCP listener.
-It is an independent project and is not affiliated with WhatsApp or Meta.
+Use your WhatsApp account from [Yana](https://github.com/mrahmadt/yana): your
+assistant can show and search messages that arrive after you link the account,
+turn voice notes into text, and send messages when you allow it.
+
+**This is an unofficial integration.** It is not affiliated with WhatsApp or
+Meta. WhatsApp warns against unofficial clients: using one may restrict your
+account temporarily or permanently. You use it at your own risk.
+
+## Install
+
+In Yana, open Plugins, choose WhatsApp and connect an account: Yana shows a QR
+code that you scan in WhatsApp under Linked devices. Yana downloads and runs the
+connector itself. It works on Linux servers with an x86-64 processor.
+
+## For other hosts
+
+The connector links WhatsApp accounts through a private MCP listener.
 
 The host enforces permissions for sending messages, replying and sending read
 receipts. The connector does not prompt again. Keep its listener private:
