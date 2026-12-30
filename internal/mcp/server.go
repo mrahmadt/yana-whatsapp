@@ -255,7 +255,7 @@ func attachment(ctx context.Context, r *sdk.CallToolRequest, in messageRef) (*sd
 func writes(s *sdk.Server) {
 	type send struct {
 		// First, so that the approval of the host starts with who gets the text.
-		To      string `json:"to" jsonschema:"The chat's name exactly as the tools show it, with its ~ if it has one, or the phone number when there is no name"`
+		To      string `json:"to" jsonschema:"Who gets it: the to value from find_chat. For a person the name and number, as in Sara (+966500000000), with the ~ if the name has one; without a name only the number. For a group its name"`
 		Chat    string `json:"chat" jsonschema:"Exact chat ID"`
 		Text    string `json:"text"`
 		ReplyID string `json:"reply_id,omitempty"`
@@ -273,7 +273,7 @@ func writes(s *sdk.Server) {
 			return nil, err
 		}
 		if label == "" || strings.TrimSpace(in.To) != label {
-			return nil, errors.New(`nothing sent: "to" is not the name of this chat; give the name exactly as find_chat shows it, or the phone number when there is no name`)
+			return nil, errors.New(`nothing sent: "to" is not who this chat ID belongs to; use the to and chat of one find_chat result`)
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

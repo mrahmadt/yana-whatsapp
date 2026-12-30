@@ -15,6 +15,7 @@ type Match struct {
 	Phone string `json:"phone,omitempty"`
 	Kind  string `json:"kind"`
 	Saved bool   `json:"in_address_book"`
+	To    string `json:"to"` // What send_text needs.
 }
 
 const maxMatches = 10
@@ -31,18 +32,16 @@ func (a *Account) Find(ctx context.Context, query string) (exact, similar []Matc
 	if err != nil {
 		return nil, nil, ErrOffline
 	}
-	groups, err := a.groupNames(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
+	// People are found also while WhatsApp does not give the groups.
+	groups, _ := a.groupNames(ctx)
 	var all []Match
 	for id, info := range contacts {
 		name, saved := personName(info)
-		all = append(all, Match{Chat: id, Name: name, Phone: phoneOf(id), Kind: "contact", Saved: saved})
+		all = append(all, Match{Chat: id, Name: name, Phone: phoneOf(id), Kind: "contact", Saved: saved, To: labelOf(name, phoneOf(id))})
 	}
 	for id, name := range groups {
 		if name != "" {
-			all = append(all, Match{Chat: id, Name: name, Kind: "group"})
+			all = append(all, Match{Chat: id, Name: name, Kind: "group", To: name})
 		}
 	}
 	exact, similar = match(all, query)

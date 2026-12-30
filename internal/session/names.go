@@ -13,7 +13,14 @@ import (
 	"go.mau.fi/whatsmeow/types"
 )
 
-func oneLine(name string) string { return strings.Join(strings.Fields(name), " ") }
+// Invisible direction marks are common in Arabic names, and could also make a
+// name look like another one.
+var directionMarks = strings.NewReplacer("\u200e", "", "\u200f", "", "\u061c", "", "\u202a", "", "\u202b", "", "\u202c", "", "\u202d", "", "\u202e", "",
+	"\u2066", "", "\u2067", "", "\u2068", "", "\u2069", "")
+
+func oneLine(name string) string {
+	return strings.Join(strings.Fields(directionMarks.Replace(name)), " ")
+}
 
 // Anyone can choose any name for themselves. The "~" tells such a name from
 // one in the owner's address book.
@@ -104,14 +111,15 @@ func people(ctx context.Context, c *wa.Client) (map[string]types.ContactInfo, er
 const groupsFresh = 10 * time.Minute
 
 // groupNames returns the subjects of the joined groups, by chat ID. It asks
-// WhatsApp only when its list is old or lacks a wanted group. A wanted group
+// WhatsApp only when its list lacks a wanted group, or when all are wanted and
+// the list is old: events keep the known subjects current. A wanted group
 // that is not joined gets an empty subject, so that it is not asked for again.
 // With an error, the last known subjects are returned as well.
 func (a *Account) groupNames(ctx context.Context, want ...string) (map[string]string, error) {
 	a.mu.Lock()
 	known, fresh := maps.Clone(a.groups), time.Since(a.groupsAt) < groupsFresh
 	a.mu.Unlock()
-	complete := fresh
+	complete := fresh || len(want) > 0
 	for _, id := range want {
 		if _, ok := known[id]; !ok {
 			complete = false
@@ -174,15 +182,22 @@ func (a *Account) name(ctx context.Context, items []*store.Message) {
 	}
 }
 
-// chatLabel is the name the tools show for a chat, or the phone number of a
-// person without a name.
+// labelOf shows one person apart from others with the same name.
+func labelOf(name, phone string) string {
+	if name != "" && phone != "" {
+		return name + " (" + phone + ")"
+	}
+	return cmp.Or(name, phone)
+}
+
+// chatLabel is the subject of a group, or the name and phone number of a person.
 func (a *Account) chatLabel(ctx context.Context, to types.JID) (string, error) {
 	if to.Server != types.GroupServer {
 		name, phone, err := person(ctx, a.device.client, to.String())
 		if err != nil {
 			return "", ErrOffline
 		}
-		return cmp.Or(name, phone), nil
+		return labelOf(name, phone), nil
 	}
 	groups, err := a.groupNames(ctx, to.String())
 	if err != nil {

@@ -28,7 +28,7 @@ type picture struct {
 }
 
 // Pictures returns the small profile pictures of chats as data URLs. Missing
-// ones are looked up within a short time; one that is late is there next time.
+// ones are looked up within a short time; a late one is looked up again next time.
 // Pictures stay in memory only.
 func (a *Account) Pictures(ctx context.Context, chats []string) map[string]string {
 	return a.lookupPictures(ctx, chats, a.fetchPicture)

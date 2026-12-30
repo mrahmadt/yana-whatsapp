@@ -143,8 +143,8 @@ func recipient(chat string) (types.JID, error) {
 
 var ErrChanged = errors.New("message unavailable or changed")
 
-// Preview checks a recipient and returns how the tools show it: its name, or
-// the phone number of a person without one.
+// Preview checks a recipient and returns how the tools show it: the subject of
+// a group, or the name and phone number of a person.
 func (a *Account) Preview(ctx context.Context, chat, id string, mark bool) (string, string, error) {
 	s, err := a.access(true)
 	if err != nil {

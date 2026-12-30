@@ -39,7 +39,7 @@ func directory(t *testing.T) (a *Account, asked *int) {
 	must(s.Contacts.PutContactName(t.Context(), saraLID, "Sara", "Sara Saleh"))
 	_, _, err := s.Contacts.PutPushName(t.Context(), sara, "Queen")
 	must(err)
-	_, _, err = s.Contacts.PutPushName(t.Context(), nora, "Nora")
+	_, _, err = s.Contacts.PutPushName(t.Context(), nora, "\u200fNora\u202e")
 	must(err)
 	_, _, err = s.Contacts.PutPushName(t.Context(), stranger, "Sara  Saleh")
 	must(err)
@@ -54,7 +54,7 @@ func directory(t *testing.T) (a *Account, asked *int) {
 func TestOneNameEverywhere(t *testing.T) {
 	a, _ := directory(t)
 	for jid, want := range map[types.JID]string{
-		sara: "Sara Saleh", saraLID: "Sara Saleh", nora: "~Nora", stranger: "~Sara Saleh", nameless: "+966500000104", family: "Family",
+		sara: "Sara Saleh (+966500000102)", saraLID: "Sara Saleh (+966500000102)", nora: "~Nora (+966500000103)", stranger: "~Sara Saleh", nameless: "+966500000104", family: "Family",
 	} {
 		if got, _, err := a.Preview(t.Context(), jid.String(), "", false); err != nil || got != want {
 			t.Errorf("%s: %q %v, want %q", jid, got, err, want)
@@ -147,6 +147,9 @@ func TestGroupListIsKept(t *testing.T) {
 		t.Fatal(got, *asked)
 	}
 	a.groupsAt = time.Now().Add(-groupsFresh)
+	if names(family.String()); *asked != 3 {
+		t.Fatal("asked again only to name a message")
+	}
 	names()
 	if *asked != 4 {
 		t.Fatal("old list kept")
@@ -164,11 +167,15 @@ func TestFind(t *testing.T) {
 	if err != nil || len(similar) != 0 || len(exact) != 2 {
 		t.Fatal(exact, similar, err)
 	}
-	if exact[0] != (Match{sara.String(), "Sara Saleh", "+966500000102", "contact", true}) || exact[1] != (Match{stranger.String(), "~Sara Saleh", "", "contact", false}) {
+	if exact[0] != (Match{sara.String(), "Sara Saleh", "+966500000102", "contact", true, "Sara Saleh (+966500000102)"}) || exact[1] != (Match{stranger.String(), "~Sara Saleh", "", "contact", false, "~Sara Saleh"}) {
 		t.Fatal(exact)
 	}
 	if exact, _, err = a.Find(t.Context(), "family"); err != nil || len(exact) != 1 || exact[0].Kind != "group" {
 		t.Fatal(exact, err)
+	}
+	a.groups, a.listGroups = nil, func(context.Context) ([]*types.GroupInfo, error) { return nil, errors.New("slow") }
+	if exact, _, err = a.Find(t.Context(), "nora"); err != nil || len(exact) != 1 {
+		t.Fatal("a missing group list hides people", exact, err)
 	}
 	if _, _, err = a.Find(t.Context(), " ~ "); err == nil {
 		t.Fatal("accepted an empty name")

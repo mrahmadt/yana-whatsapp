@@ -41,9 +41,9 @@ after a failure.
 - `show_messages` shows messages to the person as a card (an MCP Apps view).
   Hosts without views get the same messages as text. The card's page loads
   nothing from the network.
-- `send_text` sends a text. Its `to` must be the name that the tools show for
-  the chat, or the phone number when there is no name. Otherwise nothing is
-  sent. The host's approval so shows who gets the text.
+- `send_text` sends a text. Its `to` must be who the chat ID belongs to, as
+  `find_chat` gives it: "Sara (+966500000000)", or a group's name. Otherwise
+  nothing is sent. The host's approval so shows who gets the text.
 - `mark_read` sends a read receipt.
 
 ## What is contacted
