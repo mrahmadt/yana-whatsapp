@@ -46,7 +46,7 @@ func (*fixture) Attachment(_ context.Context, chat, id string) (string, []byte, 
 }
 func (*fixture) Status() map[string]any { return map[string]any{"connected": true} }
 func (*fixture) Messages(_ context.Context, chat, query, around string, offset, limit int) ([]store.Message, error) {
-	return []store.Message{{Chat: chat, ID: around, Text: query, ChatName: "Sara", DurationMS: int64(limit)}}, nil
+	return []store.Message{{Chat: chat, ID: around, Text: query, ChatName: "Sara", DurationMS: int64(limit), Sent: time.Date(2026, 12, 30, 5, 32, 0, 0, time.UTC)}}, nil
 }
 func (*fixture) Find(_ context.Context, query string) ([]session.Match, []session.Match, error) {
 	return []session.Match{{Chat: "chat1", Name: query, Kind: "contact", Saved: true}}, []session.Match{}, nil

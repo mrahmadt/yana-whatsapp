@@ -53,7 +53,8 @@ after a failure.
   `search_messages`, `message_context` and `attachment`.
 - `find_chat` finds a person or group by name or phone number. It lists exact
   matches apart from similar ones.
-- `show_messages` shows messages to the person as a card (an MCP Apps view).
+- `show_messages` shows messages to the person as a card (an MCP Apps view):
+  of a chat, with some words, since a time, or the most recent ones.
   Hosts without views get the same messages as text. The card's page loads
   nothing from the network.
 - `send_text` sends a text. Its `to` must be who the chat ID belongs to, as

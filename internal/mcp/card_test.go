@@ -51,6 +51,13 @@ func TestCard(t *testing.T) {
 				}
 			}
 			call(t, cs, "show_messages", map[string]any{"limit": 51}, true)
+			call(t, cs, "show_messages", map[string]any{"since": "today"}, true)
+			for since, want := range map[string]bool{"2026-12-30T08:32:00+03:00": true, "2026-12-30T08:33:00+03:00": false} {
+				res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "show_messages", Arguments: map[string]any{"query": "lunch", "since": since}})
+				if err != nil || res.IsError || strings.Contains(res.Content[0].(*sdk.TextContent).Text, "lunch") != want {
+					t.Error(since, res, err)
+				}
+			}
 		})
 	}
 }
