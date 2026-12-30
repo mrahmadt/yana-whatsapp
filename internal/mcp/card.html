@@ -150,6 +150,10 @@ function surroundings(changed) {
 // The part of the MCP Apps protocol that this card needs: JSON-RPC messages to and from the page around it.
 const send = (message) => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
 let height;
+// The page around it limits the height. One long chat opens at its newest message.
+addEventListener('resize', () => {
+  if (document.querySelectorAll('section').length === 1) scrollTo(0, root.scrollHeight);
+});
 const measure = () => {
   const box = root.getBoundingClientRect();
   if (Math.ceil(box.height) === height) return;
