@@ -65,13 +65,13 @@ func TestAccountsStayPrivateUntilGranted(t *testing.T) {
 	if err := a.messages.Put(store.Message{Chat: "chat", ID: "one", Sender: "alice", Sent: now, Text: "marker"}, now); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := a.Messages("", "marker", "", 0, 10); err != nil || len(got) != 1 {
+	if got, err := a.Messages(t.Context(), "", "marker", "", 0, 10); err != nil || len(got) != 1 {
 		t.Fatalf("%v %v", got, err)
 	}
 	if err := m.Activate("second"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := b.Messages("", "marker", "", 0, 10); err != nil || len(got) != 0 {
+	if got, err := b.Messages(t.Context(), "", "marker", "", 0, 10); err != nil || len(got) != 0 {
 		t.Fatal("cross-account data")
 	}
 	m.Abort("first")

@@ -97,6 +97,11 @@ func occurrence(item store.Delivery) object {
 	if item.Attachment != "" {
 		data["attachment"] = item.Attachment
 	}
+	for key, value := range map[string]string{"chat_name": item.ChatName, "chat_phone": item.ChatPhone, "sender_name": item.SenderName, "sender_phone": item.SenderPhone} {
+		if value != "" {
+			data[key] = value
+		}
+	}
 	if len(item.Text) > 3000 {
 		end := 3000
 		for end > 3000-utf8.UTFMax+1 && !utf8.RuneStart(item.Text[end]) {
@@ -121,7 +126,7 @@ func poll(ctx context.Context, _ *sdk.ServerSession, params *eventParams) (*even
 	if limit == 0 || limit > 25 {
 		limit = 25
 	}
-	batch, err := g.account.After(p.seq, p.start, params.Arguments["chat"], limit)
+	batch, err := g.account.After(ctx, p.seq, p.start, params.Arguments["chat"], limit)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +187,7 @@ func serveEvents(w http.ResponseWriter, r *http.Request) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for g.valid() {
-		batch, err := g.account.After(p.seq, p.start, msg.Params.Arguments["chat"], 25)
+		batch, err := g.account.After(r.Context(), p.seq, p.start, msg.Params.Arguments["chat"], 25)
 		if err != nil {
 			return
 		}

@@ -22,10 +22,10 @@ type Account interface {
 	EventHead() (time.Time, int64, error)
 	Identity() string
 	Status() map[string]any
-	Messages(chat, query, around string, offset, limit int) ([]store.Message, error)
-	After(seq int64, start time.Time, chat string, limit int) (store.Batch, error)
+	Messages(ctx context.Context, chat, query, around string, offset, limit int) ([]store.Message, error)
+	After(ctx context.Context, seq int64, start time.Time, chat string, limit int) (store.Batch, error)
 	Directory(ctx context.Context, groups bool, offset, limit int) (map[string]string, error)
-	Preview(ctx context.Context, chat, id string, mark bool) (name, quote string, err error)
+	Preview(ctx context.Context, chat, id string, mark bool) (label, quote string, err error)
 	Send(ctx context.Context, chat, text, replyID, quote string) (string, error)
 	MarkRead(ctx context.Context, chat, id string) error
 }
@@ -131,42 +131,42 @@ func reads(s *sdk.Server) {
 	tool(s, readTool("status", "Check the linked WhatsApp account."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, _ struct{}) (any, error) {
 		return data(g.account.Status(), nil)
 	})
-	tool(s, readTool("recent_messages", "List recent messages across chats."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
+	tool(s, readTool("recent_messages", "List recent messages across chats."), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
 		if !p.valid() {
 			return nil, invalid
 		}
-		return data(g.account.Messages("", "", "", p.Offset, p.Limit))
+		return data(g.account.Messages(ctx, "", "", "", p.Offset, p.Limit))
 	})
 	type history struct {
 		page
 		Chat string `json:"chat"`
 	}
-	tool(s, readTool("chat_history", "List messages in one chat by exact chat ID."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, in history) (any, error) {
+	tool(s, readTool("chat_history", "List messages in one chat by exact chat ID."), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in history) (any, error) {
 		if !in.valid() || !identifier(in.Chat) {
 			return nil, invalid
 		}
-		return data(g.account.Messages(in.Chat, "", "", in.Offset, in.Limit))
+		return data(g.account.Messages(ctx, in.Chat, "", "", in.Offset, in.Limit))
 	})
 	type search struct {
 		page
 		Chat  string `json:"chat,omitempty"`
 		Query string `json:"query"`
 	}
-	tool(s, readTool("search_messages", "Search messages, optionally in one chat."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, in search) (any, error) {
+	tool(s, readTool("search_messages", "Search messages, optionally in one chat."), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in search) (any, error) {
 		if !in.valid() || (in.Chat != "" && !identifier(in.Chat)) || strings.TrimSpace(in.Query) == "" || len(in.Query) > 512 {
 			return nil, invalid
 		}
-		return data(g.account.Messages(in.Chat, in.Query, "", in.Offset, in.Limit))
+		return data(g.account.Messages(ctx, in.Chat, in.Query, "", in.Offset, in.Limit))
 	})
 	type around struct {
 		history
 		ID string `json:"id"`
 	}
-	tool(s, readTool("message_context", "Read messages around an exact message ID in a chat."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, in around) (any, error) {
+	tool(s, readTool("message_context", "Read messages around an exact message ID in a chat."), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, in around) (any, error) {
 		if !in.valid() || !identifier(in.Chat) || !identifier(in.ID) {
 			return nil, invalid
 		}
-		return data(g.account.Messages(in.Chat, "", in.ID, in.Offset, in.Limit))
+		return data(g.account.Messages(ctx, in.Chat, "", in.ID, in.Offset, in.Limit))
 	})
 	for _, name := range []string{"contacts", "groups"} {
 		tool(s, readTool(name, "List WhatsApp "+name+" by ID and display name."), func(ctx context.Context, _ *sdk.CallToolRequest, g grant, p page) (any, error) {
@@ -181,24 +181,24 @@ func reads(s *sdk.Server) {
 }
 
 // Yana authorizes the call. Never interpret an old form response as a new write.
-func preflight(ctx context.Context, r *sdk.CallToolRequest, g grant, chat, id string, mark bool) (string, error) {
+func preflight(ctx context.Context, r *sdk.CallToolRequest, g grant, chat, id string, mark bool) (label, quote string, err error) {
 	if r.Params.RequestState != "" || len(r.Params.InputResponses) != 0 {
-		return "", invalid
+		return "", "", invalid
 	}
 	identity := g.account.Identity()
 	if strings.TrimSpace(identity) == "" {
-		return "", auth.ErrInvalidToken
+		return "", "", auth.ErrInvalidToken
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	_, quote, err := g.account.Preview(ctx, chat, id, mark)
+	label, quote, err = g.account.Preview(ctx, chat, id, mark)
 	if err != nil {
-		return "", errors.New("could not verify recipient or message; no action taken")
+		return "", "", errors.New("could not verify recipient or message; no action taken")
 	}
 	if !g.valid() || g.account.Identity() != identity || ctx.Err() != nil {
-		return "", auth.ErrInvalidToken
+		return "", "", auth.ErrInvalidToken
 	}
-	return quote, nil
+	return label, quote, nil
 }
 
 type messageRef struct {
@@ -249,7 +249,7 @@ func attachment(ctx context.Context, r *sdk.CallToolRequest, in messageRef) (*sd
 
 func writes(s *sdk.Server) {
 	type send struct {
-		Chat    string `json:"chat"`
+		Chat    string `json:"chat" jsonschema:"Exact chat ID"`
 		Text    string `json:"text"`
 		ReplyID string `json:"reply_id,omitempty"`
 	}
@@ -261,7 +261,7 @@ func writes(s *sdk.Server) {
 		if len(utf16.Encode([]rune(string(r.Params.Arguments)))) > 2000 {
 			return nil, errors.New("message too long to display in full; shorten the message")
 		}
-		quote, err := preflight(ctx, r, g, in.Chat, in.ReplyID, false)
+		_, quote, err := preflight(ctx, r, g, in.Chat, in.ReplyID, false)
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +277,7 @@ func writes(s *sdk.Server) {
 		if !identifier(in.Chat) || !identifier(in.ID) {
 			return nil, invalid
 		}
-		if _, err := preflight(ctx, r, g, in.Chat, in.ID, true); err != nil {
+		if _, _, err := preflight(ctx, r, g, in.Chat, in.ID, true); err != nil {
 			return nil, err
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

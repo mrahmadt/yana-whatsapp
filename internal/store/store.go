@@ -36,6 +36,12 @@ type Message struct {
 	Own                    bool
 	Transcript             string `json:"transcript,omitempty"`
 	Attachment             string `json:"attachment,omitempty"`
+	DurationMS             int64  `json:"duration_ms,omitempty"` // Of a voice note.
+	// Names are looked up on each read and never stored.
+	ChatName    string `json:"chat_name,omitempty"`
+	ChatPhone   string `json:"chat_phone,omitempty"`
+	SenderName  string `json:"sender_name,omitempty"`
+	SenderPhone string `json:"sender_phone,omitempty"`
 }
 
 // Download stays separate from Message so pages never load keys or signed paths.
@@ -360,7 +366,8 @@ func (s *Store) deliveries(read bool, now time.Time, limit, offset int, filter s
 		transcript = `COALESCE((SELECT transcript FROM voice_notes WHERE seq=messages.seq),'')`
 	}
 	rows, err := s.db.Query(`SELECT `+transcript+`,seq,chat,id,sender,sent,edited,expires,own,body,
- COALESCE((SELECT kind FROM attachments WHERE seq=messages.seq),'')
+ COALESCE((SELECT kind FROM attachments WHERE seq=messages.seq),''),
+ COALESCE((SELECT duration FROM voice_notes WHERE seq=messages.seq),0)
  FROM messages WHERE (expires=0 OR expires>?) `+filter+` LIMIT ? OFFSET ?`, append(params, limit, offset)...)
 	if err != nil {
 		return nil, err
@@ -370,7 +377,7 @@ func (s *Store) deliveries(read bool, now time.Time, limit, offset int, filter s
 	for rows.Next() {
 		var m Delivery
 		var sent, edited, expires int64
-		if err = rows.Scan(&m.Transcript, &m.Seq, &m.Chat, &m.ID, &m.Sender, &sent, &edited, &expires, &m.Own, &m.Text, &m.Attachment); err != nil {
+		if err = rows.Scan(&m.Transcript, &m.Seq, &m.Chat, &m.ID, &m.Sender, &sent, &edited, &expires, &m.Own, &m.Text, &m.Attachment, &m.DurationMS); err != nil {
 			return nil, err
 		}
 		m.Sent = time.Unix(0, sent).UTC()

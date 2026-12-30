@@ -44,20 +44,21 @@ func (*fixture) Attachment(_ context.Context, chat, id string) (string, []byte, 
 	}
 }
 func (*fixture) Status() map[string]any { return map[string]any{"connected": true} }
-func (*fixture) Messages(chat, query, around string, offset, limit int) ([]store.Message, error) {
-	return []store.Message{{Chat: chat, ID: around, Text: query}}, nil
+func (*fixture) Messages(_ context.Context, chat, query, around string, offset, limit int) ([]store.Message, error) {
+	return []store.Message{{Chat: chat, ID: around, Text: query, ChatName: "Sara", DurationMS: int64(limit)}}, nil
 }
 func (*fixture) Directory(_ context.Context, groups bool, offset, limit int) (map[string]string, error) {
 	return map[string]string{"id": "untrusted name"}, nil
 }
 
+const displayName = "~Display \"Name\""
 const originalQuote = "original\n\"text\""
 
 func (f *fixture) Preview(_ context.Context, chat, id string, mark bool) (string, string, error) {
 	if chat != "chat1" || (mark && id != "m2") || (!mark && id == "m2") {
 		return "", "", errors.New("private recipient error")
 	}
-	name := "Display  \"Name\""
+	name := displayName
 	if mark || id == "" {
 		return name, "", nil
 	}

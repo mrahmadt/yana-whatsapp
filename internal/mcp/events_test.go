@@ -65,7 +65,7 @@ func TestStreamStopsOnRevocation(t *testing.T) {
 		t.Fatal("lost cursor")
 	}
 	got := read(sc, "event")
-	if got["cursor"] == start || got["data"].(object)["text"] != "event text" {
+	if payload := got["data"].(object); got["cursor"] == start || payload["text"] != "event text" || payload["chat_name"] != "Family" || payload["sender_name"] != nil {
 		t.Fatal(got)
 	}
 	f.revoked.Store(true)
@@ -83,7 +83,7 @@ func TestStreamStopsOnRevocation(t *testing.T) {
 		t.Fatal(retry.Status)
 	}
 }
-func (f *fixture) After(seq int64, start time.Time, chat string, limit int) (store.Batch, error) {
+func (f *fixture) After(_ context.Context, seq int64, start time.Time, chat string, limit int) (store.Batch, error) {
 	if chat != "room" || start.IsZero() {
 		return store.Batch{}, invalid
 	}
@@ -91,7 +91,7 @@ func (f *fixture) After(seq int64, start time.Time, chat string, limit int) (sto
 		return store.Batch{End: 1}, nil
 	}
 	if seq == 1 {
-		return store.Batch{End: 2, Items: []store.Delivery{{Seq: 2, Message: store.Message{ID: "m2", Text: "event text", Sent: time.Now(), Chat: chat}}}}, nil
+		return store.Batch{End: 2, Items: []store.Delivery{{Seq: 2, Message: store.Message{ID: "m2", Text: "event text", Sent: time.Now(), Chat: chat, ChatName: "Family"}}}}, nil
 	}
 	return store.Batch{End: seq}, nil
 }

@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/mrahmadt/yana-whatsapp/internal/store"
+	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"net/url"
 	"os"
@@ -35,6 +37,11 @@ type Account struct {
 	active, fresh, online, stopped, loggedOut, closed bool
 	gap                                               bool
 	lastSync                                          time.Time
+	listGroups                                        func(context.Context) ([]*types.GroupInfo, error) // Replaced in tests.
+	groups                                            map[string]string
+	groupsAt                                          time.Time
+	syncing                                           bool
+	addressBook, addressBookProblem                   string
 }
 
 func NewManager(root string) *Manager {
@@ -70,7 +77,8 @@ func (m *Manager) open(ctx context.Context, id string, restore bool) (*Account, 
 		d.Close()
 		return nil, err
 	}
-	a := &Account{dir: dir, device: d, db: db, identity: string(binding), active: restore, fresh: fresh, ready: make(chan struct{})}
+	a := &Account{dir: dir, device: d, db: db, identity: string(binding), active: restore, fresh: fresh, ready: make(chan struct{}),
+		listGroups: d.client.GetJoinedGroups, addressBook: "pending"}
 	if !fresh {
 		// Never create a replacement collection with a new boundary after data loss.
 		if a.messages, err = store.Reopen(db, a.identity); err != nil {
@@ -125,6 +133,7 @@ func (a *Account) observe(event any) {
 		}
 		a.online = true
 		a.signal()
+		go a.syncAddressBook(a.fetchAddressBook)
 	case *events.Disconnected:
 		a.online = false
 	case *events.LoggedOut:
@@ -141,6 +150,18 @@ func (a *Account) observe(event any) {
 		a.fail(restricted(e.Reason))
 	case events.PermanentDisconnect:
 		a.fail("")
+	case *events.AppStateSyncComplete:
+		if e.Name == appstate.WAPatchCriticalUnblockLow {
+			a.addressBook, a.addressBookProblem = "synced", ""
+		}
+	case *events.GroupInfo:
+		if e.Name != nil && a.groups != nil {
+			a.groups[e.JID.String()] = oneLine(e.Name.Name)
+		}
+	case *events.JoinedGroup:
+		if a.groups != nil {
+			a.groups[e.JID.String()] = oneLine(e.GroupName.Name)
+		}
 	case *events.OfflineSyncCompleted:
 		a.lastSync = now
 	case *events.Message, *events.HistorySync:

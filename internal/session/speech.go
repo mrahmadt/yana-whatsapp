@@ -50,12 +50,9 @@ func (a *Account) SpeechChoices(ctx context.Context, kind, cursor string) (store
 		if _, ok := names[item.Chat]; !ok {
 			name := ""
 			if lookup.Err() == nil {
-				one, stop := context.WithTimeout(lookup, 500*time.Millisecond)
-				label, _, err := a.Preview(one, item.Chat, "", false)
-				if err == nil && one.Err() == nil {
+				if label, _, err := a.Preview(lookup, item.Chat, "", false); err == nil {
 					name = label
 				}
-				stop()
 			}
 			if strings.TrimSpace(name) == "" || len(utf16.Encode([]rune(name))) > 512 {
 				name = item.Chat

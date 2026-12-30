@@ -21,12 +21,15 @@ func (a *Account) Identity() string {
 func (a *Account) Status() map[string]any {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	status := map[string]any{"connected": a.online, "coverage": "collected messages only; completeness unknown", "recovery_gap": a.gap}
+	status := map[string]any{"connected": a.online, "coverage": "collected messages only; completeness unknown", "recovery_gap": a.gap, "address_book": a.addressBook}
 	if a.messages != nil {
 		status["since"] = a.messages.Since()
 	}
 	if !a.lastSync.IsZero() {
 		status["last_offline_sync"] = a.lastSync
+	}
+	if a.addressBookProblem != "" {
+		status["address_book_problem"] = a.addressBookProblem
 	}
 	return status
 }
@@ -40,12 +43,18 @@ func (a *Account) access(live bool) (*store.Store, error) {
 	return a.messages, nil
 }
 
-func (a *Account) Messages(chat, query, around string, offset, limit int) ([]store.Message, error) {
+func (a *Account) Messages(ctx context.Context, chat, query, around string, offset, limit int) ([]store.Message, error) {
 	s, err := a.access(false)
 	if err != nil {
 		return nil, err
 	}
-	return s.Page(chat, query, around, offset, limit, time.Now())
+	items, err := s.Page(chat, query, around, offset, limit, time.Now())
+	named := make([]*store.Message, len(items))
+	for i := range items {
+		named[i] = &items[i]
+	}
+	a.name(ctx, named)
+	return items, err
 }
 
 func (a *Account) EventHead() (time.Time, int64, error) {
@@ -57,12 +66,18 @@ func (a *Account) EventHead() (time.Time, int64, error) {
 	return s.Since(), head, err
 }
 
-func (a *Account) After(seq int64, start time.Time, chat string, limit int) (store.Batch, error) {
+func (a *Account) After(ctx context.Context, seq int64, start time.Time, chat string, limit int) (store.Batch, error) {
 	s, err := a.access(false)
 	if err != nil {
 		return store.Batch{}, err
 	}
-	return s.After(seq, start, time.Now(), chat, limit)
+	batch, err := s.After(seq, start, time.Now(), chat, limit)
+	named := make([]*store.Message, len(batch.Items))
+	for i := range batch.Items {
+		named[i] = &batch.Items[i].Message
+	}
+	a.name(ctx, named)
+	return batch, err
 }
 
 func (a *Account) Directory(ctx context.Context, groups bool, offset, limit int) (map[string]string, error) {
@@ -72,40 +87,26 @@ func (a *Account) Directory(ctx context.Context, groups bool, offset, limit int)
 	if offset < 0 || limit < 1 || limit > 100 {
 		return nil, errors.New("invalid page")
 	}
-	c := a.device.client
 	names := make(map[string]string)
 	if groups {
-		joined, err := c.GetJoinedGroups(ctx)
-		if err != nil {
-			return nil, ErrOffline
-		}
-		for _, g := range joined {
-			names[g.JID.String()] = g.Name
+		var err error
+		if names, err = a.groupNames(ctx); err != nil {
+			return nil, err
 		}
 	} else {
-		people, err := c.Store.Contacts.GetAllContacts(ctx)
+		contacts, err := people(ctx, a.device.client)
 		if err != nil {
 			return nil, ErrOffline
 		}
-		for jid, p := range people {
-			id, err := canonical(ctx, c, jid)
-			if err != nil {
-				return nil, ErrOffline
-			}
-			if _, err := recipient(id); err != nil || jid.Server == types.GroupServer {
-				continue
-			}
-			for _, name := range []string{p.FullName, p.BusinessName, p.PushName, p.FirstName} {
-				if name != "" {
-					names[id] = name
-					break
-				}
-			}
+		for id, info := range contacts {
+			names[id], _ = personName(info)
 		}
 	}
 	keys := make([]string, 0, len(names))
-	for id := range names {
-		keys = append(keys, id)
+	for id, name := range names {
+		if name != "" {
+			keys = append(keys, id)
+		}
 	}
 	sort.Strings(keys)
 	out := make(map[string]string)
@@ -142,6 +143,8 @@ func recipient(chat string) (types.JID, error) {
 
 var ErrChanged = errors.New("message unavailable or changed")
 
+// Preview checks a recipient and returns how the tools show it: its name, or
+// the phone number of a person without one.
 func (a *Account) Preview(ctx context.Context, chat, id string, mark bool) (string, string, error) {
 	s, err := a.access(true)
 	if err != nil {
@@ -161,24 +164,11 @@ func (a *Account) Preview(ctx context.Context, chat, id string, mark bool) (stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c := a.device.client
-	if to.Server == types.GroupServer {
-		g, err := c.GetGroupInfo(ctx, to)
-		if err != nil {
-			return "", "", ErrOffline
-		}
-		return g.Name, quote, nil
-	}
-	person, err := c.Store.Contacts.GetContact(ctx, to)
+	label, err := a.chatLabel(ctx, to)
 	if err != nil {
-		return "", "", ErrOffline
+		return "", "", err
 	}
-	for _, name := range []string{person.FullName, person.BusinessName, person.PushName, person.FirstName} {
-		if name != "" {
-			return name, quote, nil
-		}
-	}
-	return "", quote, nil
+	return label, quote, nil
 }
 
 func (a *Account) Send(ctx context.Context, chat, text, replyID, quote string) (string, error) {

@@ -147,7 +147,7 @@ func TestOwnerReconnectsOnlyAfterRestrictionEnds(t *testing.T) {
 	if b == nil || m.ConnectionState("one") != "connected" || exists(root, "one", "restricted") {
 		t.Fatal("not recovered")
 	}
-	if got, err := b.Messages("", "marker", "", 0, 10); err != nil || len(got) != 1 {
+	if got, err := b.Messages(t.Context(), "", "marker", "", 0, 10); err != nil || len(got) != 1 {
 		t.Fatal("lost collected messages", got, err)
 	}
 }
