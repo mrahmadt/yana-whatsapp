@@ -1,0 +1,37 @@
+{
+  "name": "WhatsApp",
+  "summary": "Unofficial WhatsApp integration for searching and sending messages.",
+  "category": "Messaging",
+  "publisher": "mrahmadt",
+  "homepage": "https://github.com/mrahmadt/yana-whatsapp",
+  "access": "linked",
+  "pairingWarning": {
+    "version": 1,
+    "message": {
+      "en": "This is an unofficial WhatsApp integration. Using it may temporarily or permanently restrict your account. The plugin can read and store messages received after you connect.",
+      "ar": "هذا الربط بواتساب غير رسمي. قد يؤدي استخدامه إلى تقييد حسابك مؤقتًا أو دائمًا. يمكن للإضافة قراءة الرسائل التي تتلقاها بعد الربط وتخزينها.",
+      "es": "Esta integración con WhatsApp no es oficial. Su uso puede provocar restricciones temporales o permanentes en tu cuenta. El complemento puede leer y guardar los mensajes que recibas después de conectar la cuenta."
+    }
+  },
+  "hostServices": {
+    "optional": [
+      "speech.transcribe.v1"
+    ]
+  },
+  "managed": {
+    "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+    "name": "io.github.mrahmadt/yana-whatsapp",
+    "description": "Link WhatsApp accounts, search collected messages and send messages under host permissions.",
+    "version": "0.2.0",
+    "packages": [
+      {
+        "registryType": "oci",
+        "identifier": "ghcr.io/mrahmadt/yana-whatsapp@sha256:0224472302ff9271ec033a4f1ada0d5f1fb9467cd3ede520709308c479626773",
+        "transport": {
+          "type": "streamable-http",
+          "url": "http://127.0.0.1:8080/mcp"
+        }
+      }
+    ]
+  }
+}
