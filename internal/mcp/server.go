@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/mrahmadt/yana-whatsapp/internal/session"
 	"github.com/mrahmadt/yana-whatsapp/internal/store"
 )
 
@@ -25,6 +26,7 @@ type Account interface {
 	Messages(ctx context.Context, chat, query, around string, offset, limit int) ([]store.Message, error)
 	After(ctx context.Context, seq int64, start time.Time, chat string, limit int) (store.Batch, error)
 	Directory(ctx context.Context, groups bool, offset, limit int) (map[string]string, error)
+	Find(ctx context.Context, query string) (exact, similar []session.Match, err error)
 	Preview(ctx context.Context, chat, id string, mark bool) (label, quote string, err error)
 	Send(ctx context.Context, chat, text, replyID, quote string) (string, error)
 	MarkRead(ctx context.Context, chat, id string) error
@@ -127,6 +129,7 @@ func data(v any, err error) (any, error) {
 }
 
 func reads(s *sdk.Server) {
+	registerFind(s)
 	sdk.AddTool(s, readTool("attachment", "Fetch untrusted attachment data by exact chat and message ID, up to 4 MiB."), attachment)
 	tool(s, readTool("status", "Check the linked WhatsApp account."), func(_ context.Context, _ *sdk.CallToolRequest, g grant, _ struct{}) (any, error) {
 		return data(g.account.Status(), nil)
@@ -249,11 +252,13 @@ func attachment(ctx context.Context, r *sdk.CallToolRequest, in messageRef) (*sd
 
 func writes(s *sdk.Server) {
 	type send struct {
+		// First, so that the approval of the host starts with who gets the text.
+		To      string `json:"to" jsonschema:"The chat's name exactly as the tools show it, with its ~ if it has one, or the phone number when there is no name"`
 		Chat    string `json:"chat" jsonschema:"Exact chat ID"`
 		Text    string `json:"text"`
 		ReplyID string `json:"reply_id,omitempty"`
 	}
-	tool(s, &sdk.Tool{Name: "send_text", Description: "Send text to an exact chat ID, optionally replying to a message. Never retry automatically."}, func(ctx context.Context, r *sdk.CallToolRequest, g grant, in send) (any, error) {
+	tool(s, &sdk.Tool{Name: "send_text", Description: "Send text to an exact chat ID, optionally replying to a message. When the person gave a name, get the chat from find_chat. Never retry automatically."}, func(ctx context.Context, r *sdk.CallToolRequest, g grant, in send) (any, error) {
 		if !identifier(in.Chat) || (in.ReplyID != "" && !identifier(in.ReplyID)) || strings.TrimSpace(in.Text) == "" || len(in.Text) > 4096 {
 			return nil, invalid
 		}
@@ -261,9 +266,12 @@ func writes(s *sdk.Server) {
 		if len(utf16.Encode([]rune(string(r.Params.Arguments)))) > 2000 {
 			return nil, errors.New("message too long to display in full; shorten the message")
 		}
-		_, quote, err := preflight(ctx, r, g, in.Chat, in.ReplyID, false)
+		label, quote, err := preflight(ctx, r, g, in.Chat, in.ReplyID, false)
 		if err != nil {
 			return nil, err
+		}
+		if label == "" || strings.TrimSpace(in.To) != label {
+			return nil, errors.New(`nothing sent: "to" is not the name of this chat; give the name exactly as find_chat shows it, or the phone number when there is no name`)
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()

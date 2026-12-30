@@ -13,6 +13,7 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/mrahmadt/yana-whatsapp/internal/session"
 	"github.com/mrahmadt/yana-whatsapp/internal/store"
 )
 
@@ -47,6 +48,10 @@ func (*fixture) Status() map[string]any { return map[string]any{"connected": tru
 func (*fixture) Messages(_ context.Context, chat, query, around string, offset, limit int) ([]store.Message, error) {
 	return []store.Message{{Chat: chat, ID: around, Text: query, ChatName: "Sara", DurationMS: int64(limit)}}, nil
 }
+func (*fixture) Find(_ context.Context, query string) ([]session.Match, []session.Match, error) {
+	return []session.Match{{Chat: "chat1", Name: query, Kind: "contact", Saved: true}}, []session.Match{}, nil
+}
+
 func (*fixture) Directory(_ context.Context, groups bool, offset, limit int) (map[string]string, error) {
 	return map[string]string{"id": "untrusted name"}, nil
 }
@@ -129,8 +134,8 @@ func TestHostApprovedWritesDoNotAskAgain(t *testing.T) {
 					return &sdk.ElicitResult{Action: "decline"}, nil
 				},
 			}, version)
-			call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "hello"}, false)
-			call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "reply", "reply_id": "m1"}, false)
+			call(t, cs, "send_text", map[string]any{"to": displayName, "chat": "chat1", "text": "hello"}, false)
+			call(t, cs, "send_text", map[string]any{"to": displayName, "chat": "chat1", "text": "reply", "reply_id": "m1"}, false)
 			call(t, cs, "mark_read", map[string]any{"chat": "chat1", "id": "m2"}, false)
 			if prompts.Load() != 0 || len(f.writes) != 3 || <-f.writes != [3]string{"chat1", "hello", ""} || <-f.writes != [3]string{"chat1", "reply", "m1"} || <-f.writes != [3]string{"chat1", "", "m2"} {
 				t.Fatal("expected one write per host call and no connector prompts")
@@ -146,7 +151,7 @@ func TestOldConfirmationCannotTriggerWrite(t *testing.T) {
 		t.Fatal("expected stateless modern MCP")
 	}
 	res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{
-		Name: "send_text", Arguments: map[string]any{"chat": "chat1", "text": "hello"}, RequestState: "old",
+		Name: "send_text", Arguments: map[string]any{"to": displayName, "chat": "chat1", "text": "hello"}, RequestState: "old",
 		InputResponses: sdk.InputResponseMap{"approval": &sdk.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}},
 	})
 	if err != nil || !res.IsError || len(f.writes) != 0 {
@@ -211,7 +216,7 @@ func TestReadsAndInvalidWrite(t *testing.T) {
 	f, cs, _ := start(t, nil)
 	for name, args := range map[string]map[string]any{
 		"recent_messages": {}, "chat_history": {"chat": "chat1"}, "search_messages": {"query": "needle"},
-		"message_context": {"chat": "chat1", "id": "m1"}, "contacts": {}, "groups": {},
+		"message_context": {"chat": "chat1", "id": "m1"}, "contacts": {}, "groups": {}, "find_chat": {"query": "Sara"},
 	} {
 		if !strings.Contains(call(t, cs, name, args, false), "untrusted") {
 			t.Fatal(name)
@@ -220,7 +225,7 @@ func TestReadsAndInvalidWrite(t *testing.T) {
 	for _, args := range []map[string]any{{"account": "other"}, {"limit": 101}, {"offset": -1}} {
 		call(t, cs, "recent_messages", args, true)
 	}
-	call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": " "}, true)
+	call(t, cs, "send_text", map[string]any{"to": displayName, "chat": "chat1", "text": " "}, true)
 	if len(f.writes) != 0 {
 		t.Fatal("sent empty message")
 	}
@@ -232,7 +237,7 @@ func TestDiscoveryHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 10 {
+	if len(list.Tools) != 11 {
 		t.Errorf("got %d tools", len(list.Tools))
 	}
 	for _, tool := range list.Tools {
@@ -290,7 +295,7 @@ func TestAttachmentContent(t *testing.T) {
 
 func TestAmbiguousSendIsNotRetried(t *testing.T) {
 	f, cs, _ := start(t, nil)
-	result := call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": "ambiguous"}, true)
+	result := call(t, cs, "send_text", map[string]any{"to": displayName, "chat": "chat1", "text": "ambiguous"}, true)
 	if len(f.writes) != 1 || strings.Contains(result, "private failure") {
 		t.Fatal(result)
 	}
@@ -299,7 +304,7 @@ func TestAmbiguousSendIsNotRetried(t *testing.T) {
 func TestWritePreflight(t *testing.T) {
 	f, cs, _ := start(t, nil)
 	for name, args := range map[string]map[string]any{
-		"send_text": {"chat": "unknown", "text": "hello"},
+		"send_text": {"to": displayName, "chat": "unknown", "text": "hello"},
 		"mark_read": {"chat": "unknown", "id": "m2"},
 	} {
 		result := call(t, cs, name, args, true)
@@ -311,8 +316,8 @@ func TestWritePreflight(t *testing.T) {
 
 func TestNoTruncatedApproval(t *testing.T) {
 	f, cs, _ := start(t, nil)
-	call(t, cs, "send_text", map[string]any{"chat": "chat1", "text": strings.Repeat("x", 1990)}, true)
-	call(t, cs, "send_text", map[string]any{"chat": "chat1", "reply_id": "", "text": strings.Repeat("x", 1968)}, true)
+	call(t, cs, "send_text", map[string]any{"to": displayName, "chat": "chat1", "text": strings.Repeat("x", 1990)}, true)
+	call(t, cs, "send_text", map[string]any{"to": displayName, "chat": "chat1", "reply_id": "", "text": strings.Repeat("x", 1942)}, true)
 	if len(f.writes) > 0 {
 		t.Fatal("sent without showing all text")
 	}

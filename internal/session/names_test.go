@@ -157,3 +157,56 @@ func TestGroupListIsKept(t *testing.T) {
 		t.Fatal("lost the last known names", got, err)
 	}
 }
+
+func TestFind(t *testing.T) {
+	a, _ := directory(t)
+	exact, similar, err := a.Find(t.Context(), " sara   SALEH ")
+	if err != nil || len(similar) != 0 || len(exact) != 2 {
+		t.Fatal(exact, similar, err)
+	}
+	if exact[0] != (Match{sara.String(), "Sara Saleh", "+966500000102", "contact", true}) || exact[1] != (Match{stranger.String(), "~Sara Saleh", "", "contact", false}) {
+		t.Fatal(exact)
+	}
+	if exact, _, err = a.Find(t.Context(), "family"); err != nil || len(exact) != 1 || exact[0].Kind != "group" {
+		t.Fatal(exact, err)
+	}
+	if _, _, err = a.Find(t.Context(), " ~ "); err == nil {
+		t.Fatal("accepted an empty name")
+	}
+}
+
+func TestMatch(t *testing.T) {
+	all := []Match{
+		{Chat: "1", Name: "أحمد", Phone: "+966500000101", Saved: true},
+		{Chat: "2", Name: "Ahmad Work", Phone: "+966500000105", Saved: true},
+		{Chat: "3", Name: "~Mohammad", Phone: "+447700900001"},
+		{Chat: "4", Name: "فاطِمة", Phone: "+966500000106", Saved: true},
+		{Chat: "5", Name: "ليلـى ❤️", Phone: "+966500000107", Saved: true},
+		{Chat: "6", Name: "Work", Kind: "group"},
+		{Chat: "7", Phone: "+966500000108"},
+	}
+	for query, want := range map[string][2]string{
+		"احمد": {"1", ""}, "ahmad work": {"2", ""}, "ahmad": {"", "2"}, "Ahmed Work": {"", "2"},
+		"mohammad": {"3", ""}, "Mohamed": {"", "3"}, "فاطمه": {"4", ""}, "ليلي ❤": {"5", ""}, "ليلى": {"", "5"},
+		"work": {"6", "2"}, "0500000108": {"", "7"}, "+966 50 000 0108": {"7", ""}, "00447700900001": {"3", ""},
+		"zz": {"", ""}, "hammad": {"", "32"},
+	} {
+		exact, similar := match(all, query)
+		ids := func(list []Match) (s string) {
+			for _, m := range list {
+				s += m.Chat
+			}
+			return s
+		}
+		if got := [2]string{ids(exact), ids(similar)}; got != want {
+			t.Errorf("%s: %q, want %q", query, got, want)
+		}
+	}
+	var many []Match
+	for i := range 30 {
+		many = append(many, Match{Chat: string(rune('a' + i)), Name: "Ali"})
+	}
+	if exact, _ := match(many, "ali"); len(exact) != maxMatches {
+		t.Error(len(exact))
+	}
+}
