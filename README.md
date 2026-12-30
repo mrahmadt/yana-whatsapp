@@ -1,20 +1,68 @@
-# Yana WhatsApp connector
+# WhatsApp for Yana
 
-Use your WhatsApp account from [Yana](https://github.com/mrahmadt/yana): your
-assistant can show and search messages that arrive after you link the account,
-turn voice notes into text, and send messages when you allow it.
+Ask your [Yana](https://yana-assistants.com) assistant about your WhatsApp
+messages, and let it reply when you approve.
+
+- **See and search messages** that arrive after you connect, with names and
+  pictures.
+- **Read voice notes as text**, if your Yana admin has set up dictation.
+- **Send messages** to a person or group by name. Yana asks you first, unless
+  you choose Always allow.
+
+[Yana website](https://yana-assistants.com) ·
+[Yana on GitHub](https://github.com/mrahmadt/yana)
 
 **This is an unofficial integration.** It is not affiliated with WhatsApp or
 Meta. WhatsApp warns against unofficial clients: using one may restrict your
 account temporarily or permanently. You use it at your own risk.
 
+## What you can ask
+
+Catch up:
+
+- "Show me my WhatsApp messages from today."
+- "What did I miss in the Family group since this morning?"
+- "Which messages from the last 24 hours still need an answer from me?"
+- "What did Sara say in her last voice note?"
+
+Find something:
+
+- "Find the message where Omar sent the address."
+- "When is the school trip? It was in the parents' group."
+
+Reply:
+
+- "Send 'I'm on my way' to Sara."
+- "Suggest a polite reply to Omar's last message, and send it when I agree."
+
+Let it run by itself, as a routine in Yana:
+
+- "Every day at 8 in the morning, give me a summary of the new WhatsApp messages
+  I received in the past 24 hours."
+- "Every evening, list the WhatsApp messages that asked me a question and that I
+  have not answered."
+- "Every Thursday, collect the plans and dates that were mentioned in the Family
+  group this week."
+
+A routine waits for your approval to read WhatsApp, unless you choose Always
+allow for the reading tools. Your assistant sees only messages that arrived
+after you connected the account.
+
 ## Install
 
-In Yana, open Plugins, choose WhatsApp and connect an account: Yana shows a QR
-code that you scan in WhatsApp under Linked devices. Yana downloads and runs the
-connector itself. It works on Linux servers with an x86-64 processor.
+1. In Yana, open Plugins and choose WhatsApp.
+2. Connect an account: Yana shows a QR code.
+3. On your phone, open WhatsApp, then Linked devices, and scan the code.
 
-## For other hosts
+Yana downloads and runs the plugin itself. It works on Linux servers with an
+x86-64 processor.
+
+# For developers
+
+This repository is the connector: a standalone MCP server that Yana runs in a
+container. Other MCP hosts can run it too.
+
+## Permissions
 
 The connector links WhatsApp accounts through a private MCP listener.
 
