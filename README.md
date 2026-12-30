@@ -107,10 +107,10 @@ gcc -O2 -Wall -Werror -static -o prepare-audio media/prepare.c
 Rebuild the image with the modified build stage to install the replacement.
 The helper invokes the Debian FFmpeg executable as a separate process.
 
-## Distribution
+## Source of a release
 
-When distributing a binary image, provide free access alongside it to the
-matching source bundle for that image digest. Include the connector source,
-build scripts, exact Go dependencies, helper relink materials and applicable
-Debian source packages with patches. Verify source availability and the
-rebuild before publication. Keep the accompanying notices with the image.
+Each [release](https://github.com/mrahmadt/yana-whatsapp/releases) names its
+image by digest and has the matching source bundle as a free download: the
+connector's source, its Go modules, the materials to relink the audio helper,
+and the sources of the Debian packages in the image, with build instructions.
+If you distribute the image, provide that bundle with it and keep its notices.
